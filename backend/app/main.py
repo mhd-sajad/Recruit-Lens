@@ -47,7 +47,7 @@ class EchoPayload(BaseModel):
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Application lifespan management."""
     setup_logging(log_level=settings.LOG_LEVEL, log_format=settings.LOG_FORMAT)
     await migrate_db()
@@ -87,7 +87,7 @@ def create_app() -> FastAPI:
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={
                 "error": "Validation Error",
                 "detail": exc.errors(),

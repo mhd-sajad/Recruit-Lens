@@ -17,7 +17,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   // Determine parent info
   let hasParent = true;
-  let parentLabel = "Requisitions";
+  let parentLabel: string;
   let parentPath = "/requisitions";
 
   switch (currentRoute.name) {

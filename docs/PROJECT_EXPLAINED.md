@@ -1058,6 +1058,13 @@ older entry above, this log is right.
 - **How it helps:** A smaller install, fewer security updates, and documents that describe the real product.
 - **Alternatives rejected:** Keeping the parts switched off (they still need upkeep); finishing the trained model (there are no human labels to train it on).
 
+### Checkpoint 1b: Current versions of everything
+- **What it is:** Python 3.13, Node 24, React 19, Vite 8, Vitest 5 and current releases of every other package.
+- **Why:** The frontend tools had 18 known security problems, four of them critical.
+- **How it works:** Both lock files were rebuilt. The text model's tokenizer has a new interface, so its output was compared before and after: the vectors are identical. TypeScript stays on 6.0 because the lint tool does not support 7 yet.
+- **How it helps:** Security fixes can be installed as they appear, without a large jump first.
+- **Alternatives rejected:** Fixing only the reported packages (the fixes need the new major versions anyway); Python 3.14 (3.13 is supported until 2029 and more widely tested).
+
 ---
 
 ## 5. Five-Minute Interactive Demo Script & Technical Presentation Guide

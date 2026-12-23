@@ -5,7 +5,7 @@
 ### Explainable, Evidence-Grounded AI Candidate Screening Platform
 
 [![CI Pipeline](https://github.com/mhd-sajad/Recruit-Lens/actions/workflows/ci.yml/badge.svg)](https://github.com/mhd-sajad/Recruit-Lens/actions/workflows/ci.yml)
-[![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
+[![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![React 19](https://img.shields.io/badge/React-19-61DAFB.svg?logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
@@ -93,7 +93,7 @@ flowchart TD
         UI5[Pipeline Kanban & Email Center]
     end
 
-    subgraph Core ["FastAPI Backend Engine (Python 3.11)"]
+    subgraph Core ["FastAPI Backend Engine (Python 3.13)"]
         direction TB
         A1[Auth & Tenant Isolation] --> A2[PDF Parser & Magic-Byte Gate]
         A2 --> A3[Sequential Chunk Extraction]
@@ -143,7 +143,7 @@ There is no default account and no public sign-up. To try the app with made-up d
 
 ### Option B: Local Development Setup
 
-**Prerequisites:** Python 3.11 with [uv](https://docs.astral.sh/uv/) and Node.js v20+.
+**Prerequisites:** Python 3.13 with [uv](https://docs.astral.sh/uv/) and Node.js 24+.
 
 ```bash
 # 1. Setup and start the Backend engine

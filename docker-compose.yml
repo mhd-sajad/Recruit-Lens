@@ -3,7 +3,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: recruit-lens-app
     restart: unless-stopped
     ports:
       - "127.0.0.1:8000:8000"
@@ -23,7 +22,6 @@ services:
 
   db:
     image: postgres:16-alpine
-    container_name: recruit-lens-db
     restart: unless-stopped
     environment:
       - POSTGRES_USER=postgres

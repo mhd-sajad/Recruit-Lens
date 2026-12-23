@@ -8,7 +8,7 @@ from typing import Literal, cast
 import numpy as np
 import onnxruntime as ort
 from huggingface_hub import snapshot_download
-from tokenizers import Tokenizer
+from tokenizers import Padding, Tokenizer, Truncation
 
 
 class BaseEmbedder(ABC):
@@ -139,9 +139,10 @@ class ONNXEmbedder(BaseEmbedder):
         )
 
         # 3. Initialize Tokenizer
-        self._tokenizer = Tokenizer.from_file(str(tokenizer_file))
-        self._tokenizer.enable_padding(pad_id=0, pad_token="[PAD]")
-        self._tokenizer.enable_truncation(max_length=self._max_length)
+        tokenizer = Tokenizer.from_file(str(tokenizer_file))
+        tokenizer.padding = Padding(pad_id=0, pad_token="[PAD]")
+        tokenizer.truncation = Truncation(max_length=self._max_length)
+        self._tokenizer = tokenizer.compile()
 
     @property
     def dimension(self) -> int:

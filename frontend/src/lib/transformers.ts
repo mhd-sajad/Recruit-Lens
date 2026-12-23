@@ -82,7 +82,7 @@ export function evaluationSummaryToCandidateItem(
 ): CandidateItem {
   const score = Math.round(e.total_score >= 1 ? e.total_score : e.total_score * 100);
   const t = (e.tier || "").toLowerCase();
-  let tier: "FastTrack" | "Interview" | "Hold" | "Reject" = "Hold";
+  let tier: "FastTrack" | "Interview" | "Hold" | "Reject";
   if (t.includes("reject")) {
     tier = "Reject";
   } else if (t.includes("fasttrack") || t.includes("strong")) {

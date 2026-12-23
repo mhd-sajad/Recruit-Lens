@@ -46,7 +46,7 @@ async def stream_task_events(
 ) -> StreamingResponse:
     """Stream real-time task progress events via Server-Sent Events (SSE)."""
 
-    async def event_generator() -> AsyncGenerator[str, None]:
+    async def event_generator() -> AsyncGenerator[str]:
         last_progress = -1
         while True:
             async with AsyncSessionLocal() as db:

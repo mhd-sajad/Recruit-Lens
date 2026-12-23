@@ -3,7 +3,7 @@
 # ==============================================================================
 # Stage 1: Build Frontend Assets
 # ==============================================================================
-FROM node:20-alpine AS frontend-builder
+FROM node:24-alpine AS frontend-builder
 WORKDIR /frontend
 
 COPY frontend/package*.json ./
@@ -15,7 +15,7 @@ RUN npm run build
 # ==============================================================================
 # Stage 2: Build Backend Environment & Dependencies
 # ==============================================================================
-FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim AS backend-builder
+FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS backend-builder
 WORKDIR /app/backend
 
 ENV UV_COMPILE_BYTECODE=1
@@ -30,7 +30,7 @@ RUN uv sync --frozen --no-dev
 # ==============================================================================
 # Stage 3: Production Runtime
 # ==============================================================================
-FROM python:3.11-slim-bookworm AS runtime
+FROM python:3.13-slim-bookworm AS runtime
 
 # Install curl for container health check
 RUN apt-get update && apt-get install -y --no-install-recommends \

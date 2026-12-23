@@ -9,9 +9,9 @@ echo "========================================"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-echo "--> Setting up Python 3.11 virtual environment via uv..."
+echo "--> Setting up Python 3.13 virtual environment via uv..."
 cd "$ROOT_DIR/backend"
-uv python install 3.11
+uv python install 3.13
 uv sync --all-extras
 
 echo "--> Installing Node.js frontend dependencies..."

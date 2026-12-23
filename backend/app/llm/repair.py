@@ -40,7 +40,7 @@ def clean_json_string(json_str: str) -> str:
     return cleaned
 
 
-async def parse_and_repair_json(
+async def parse_and_repair_json[T: BaseModel](
     raw_content: str,
     schema: type[T],
     provider: BaseLLMProvider | None = None,

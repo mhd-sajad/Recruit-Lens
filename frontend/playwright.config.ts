@@ -20,6 +20,8 @@ export default defineConfig({
       use: {
         ...devices["Desktop Chrome"],
         colorScheme: "dark",
+        // PLAYWRIGHT_CHANNEL=chrome uses the installed Chrome instead of a downloaded browser
+        channel: process.env.PLAYWRIGHT_CHANNEL,
       },
     },
   ],

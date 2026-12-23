@@ -16,7 +16,7 @@ from sqlalchemy.dialects.sqlite import JSON as SQLiteJSON
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 
-from app.db.base import Base, TimestampMixin, UserScopedMixin, generate_uuid
+from app.db.base import Base, TimestampMixin, UserScopedMixin, generate_uuid, utc_now
 
 # Use JSON with SQLite fallback
 JSON_TYPE = JSON().with_variant(SQLiteJSON, "sqlite")
@@ -37,7 +37,7 @@ class User(Base, TimestampMixin):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     daily_token_usage: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_token_reset_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=datetime.utcnow, nullable=False
+        DateTime(timezone=True), default=utc_now, nullable=False
     )
 
     jobs: Mapped[list["Job"]] = relationship(
@@ -282,7 +282,7 @@ class AuditLog(Base):
     details_json: Mapped[dict[str, Any]] = mapped_column(JSON_TYPE, default=dict, nullable=False)
     ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=datetime.utcnow, nullable=False, index=True
+        DateTime(timezone=True), default=utc_now, nullable=False, index=True
     )
 
 
