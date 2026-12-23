@@ -44,14 +44,13 @@ Stage transitions and recruitment decisions (`make_decision`) strictly mandate a
 
 ## 4. Git History Audit for Demo Credentials (Item F Remediation)
 
-An audit of the repository commit history using `git log -S 'Admin123!'` identified the exact commits where demo credentials were used:
+An audit of the repository commit history using `git log -S` identified the exact commits where demo credentials were used:
 - `e289a1a` (tag: `v0.7.0`): Initial recruiter portal commit.
 - `2832f75` (tag: `v1.0.0`): Phase 3 release commit.
 - `1aab793`: Live job creation and UI alignment commit.
 
-### Remediation & Security Posture
-- All hardcoded demo credentials have been purged from application source code (`backend/app/config.py`, `scripts/seed_demo_workspace.py`, `frontend/src/components/screens/LoginScreen.tsx`, and `README.md`).
-- Passwords are strictly loaded from the `DEMO_PASSWORD` environment variable at runtime; no default fallback password exists.
-- The demo credentials banner is displayed only when `DEMO_MODE=true` (default `false`).
-- Per non-negotiable audit and repository integrity rules, pushed history and release tags (`v0.7.0`, `v1.0.0`) are immutable and never force-rewritten.
-- The credentials in question were strictly demo seeds for synthetic data with zero real candidate PII and zero access to production infrastructure.
+### Current position (December 2026)
+- An earlier default password was still in the source, the docs and a login screenshot until December 2026. It is removed from the current files, but it stays readable in git history. Treat it as public, and never use it for an account.
+- There is no default account. `scripts/create_user.py` creates accounts and asks for the password.
+- Production refuses to start without its own `JWT_SECRET_KEY`.
+- Pushed history and release tags are not rewritten.

@@ -46,3 +46,16 @@ def test_invalid_limits() -> None:
 
     with pytest.raises(ValidationError):
         Settings(MAX_UPLOAD_FILE_SIZE_MB=0)
+
+
+@pytest.mark.parametrize("key", ["", "short", "x-secret-key-change-in-production-1234567890"])
+def test_production_refuses_a_missing_or_default_secret(key: str) -> None:
+    with pytest.raises(ValidationError, match="JWT_SECRET_KEY"):
+        Settings(ENVIRONMENT="production", JWT_SECRET_KEY=key)
+
+
+def test_development_generates_one_private_secret() -> None:
+    first, second = Settings(), Settings()
+    assert len(first.JWT_SECRET_KEY) == 64
+    assert first.JWT_SECRET_KEY == second.JWT_SECRET_KEY
+    assert (first.data_dir / "jwt_secret").stat().st_mode & 0o077 == 0

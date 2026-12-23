@@ -1,10 +1,13 @@
 """Database engine and asynchronous session management."""
 
+import asyncio
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
+from alembic.config import Config
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from alembic import command
 from app.config import settings
 from app.db.base import Base
 
@@ -54,6 +57,15 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
 
 async def init_db() -> None:
-    """Initialize database tables (used for tests and development)."""
+    """Create the tables directly (tests only; the app uses migrate_db)."""
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+
+
+async def migrate_db() -> None:
+    """Bring the database to the current version, creating it if needed."""
+    # Built here, not read from alembic.ini, because that file would replace the app's logging.
+    config = Config()
+    config.set_main_option("script_location", str(Path(__file__).parents[2] / "alembic"))
+    # In a thread, because alembic/env.py starts its own event loop.
+    await asyncio.to_thread(command.upgrade, config, "head")

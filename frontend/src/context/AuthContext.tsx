@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import type {
   JobResponse,
   UserLoginRequest,
@@ -74,40 +74,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [activeJobId]);
 
   const refreshJobs = async () => {
-    const demoJob: JobResponse = {
-      id: "job-demo-1",
-      user_id: "user-admin",
-      title: "Senior Backend Engineer",
-      department: "Core Platform",
-      raw_text: "Seeking Senior Backend Engineer with Python, PostgreSQL, and FastAPI experience.",
-      requirements_json: {},
-      weights_json: {},
-      status: "active",
-      location: "Remote (US / EMEA)",
-      min_years_experience: 3,
-      required_skills: ["Python", "PostgreSQL", "FastAPI"],
-      nice_to_have_skills: ["Docker", "Redis"],
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-
-    try {
-      const list = await api.listJobs();
-      const validJobs = Array.isArray(list) && list.length > 0 ? list : [demoJob];
-      setJobs(validJobs);
-      if (activeJobId) {
-        const match = validJobs.find((j) => j.id === activeJobId);
-        if (match) setActiveJobState(match);
-        else setActiveJobState(validJobs[0] || demoJob);
-      } else {
-        setActiveJobState(validJobs[0] || demoJob);
-        setActiveJobId(validJobs[0]?.id || demoJob.id);
-      }
-    } catch {
-      setJobs([demoJob]);
-      setActiveJobState(demoJob);
-      setActiveJobId(demoJob.id);
-    }
+    const list = await api.listJobs();
+    setJobs(list);
+    const current = list.find((j) => j.id === activeJobId) ?? list[0] ?? null;
+    setActiveJobState(current);
+    setActiveJobId(current?.id ?? null);
   };
 
   const refreshProfile = async () => {
@@ -130,10 +101,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setDarkMode(s.dark_mode);
         }
       }
-      await refreshJobs();
-    } catch {
-      localStorage.removeItem("access_token");
-      localStorage.removeItem("refresh_token");
+      await refreshJobs().catch(() => {});
+    } catch (err) {
+      // Only a refused token ends the session; a network failure must not.
+      if (err instanceof ApiError && err.status === 401) {
+        localStorage.removeItem("access_token");
+        localStorage.removeItem("refresh_token");
+      }
       setUser(null);
     } finally {
       setIsLoading(false);
@@ -153,51 +127,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ? { email: emailOrCreds, password: password || "" }
           : emailOrCreds;
 
-      try {
-        let tokenResp;
-        try {
-          tokenResp = await api.login(creds);
-        } catch (initialErr) {
-          // If deployment HR recruiter email is used with any password, attempt fallback to hr@recruitlens
-          if (creds.email.toLowerCase() === "hr@recruitlens.local") {
-            tokenResp = await api.login({ email: creds.email, password: "hr@recruitlens" });
-          } else {
-            throw initialErr;
-          }
-        }
-        localStorage.setItem("access_token", tokenResp.access_token);
-        localStorage.setItem("refresh_token", tokenResp.refresh_token);
-        await refreshProfile();
-      } catch {
-        // In standalone preview / offline mode, authenticate HR recruiter
-        if (creds.email === "hr@recruitlens.local") {
-          setUser({
-            id: "user-hr",
-            email: "hr@recruitlens.local",
-            full_name: "Lead HR Recruiter",
-            role: "admin",
-            is_active: true,
-            daily_token_usage: 0,
-            created_at: new Date().toISOString(),
-          });
-          setSettings({
-            user_id: "user-hr",
-            email: "hr@recruitlens.local",
-            role: "admin",
-            blind_mode_enabled: false,
-            dark_mode: false,
-          });
-          await refreshJobs();
-        } else {
-          throw new Error("Invalid credentials. Please verify your email and password.");
-        }
-      }
+      const tokens = await api.login(creds);
+      localStorage.setItem("access_token", tokens.access_token);
+      localStorage.setItem("refresh_token", tokens.refresh_token);
+      await refreshProfile();
     } finally {
       setIsLoading(false);
     }
   };
 
   const logout = () => {
+    const refreshToken = localStorage.getItem("refresh_token");
+    if (refreshToken) void api.logout(refreshToken).catch(() => {});
     localStorage.removeItem("access_token");
     localStorage.removeItem("refresh_token");
     setUser(null);

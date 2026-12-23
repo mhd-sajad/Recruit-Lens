@@ -6,16 +6,15 @@ services:
     container_name: recruit-lens-app
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
-      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/recruit_lens
+      - DATABASE_URL=postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:?Run scripts/setup_docker.sh first}@db:5432/recruit_lens
       - ENVIRONMENT=production
       - DEBUG=false
       - LOG_LEVEL=INFO
       - CORS_ORIGINS=["http://localhost:8000","http://localhost:5173"]
-      - DEMO_MODE=${DEMO_MODE:-true}
-      - DEMO_EMAIL=${DEMO_EMAIL:-hr@recruitlens.local}
-      - DEMO_PASSWORD=${DEMO_PASSWORD:-hr@recruitlens}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?Run scripts/setup_docker.sh first}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
     depends_on:
       db:
         condition: service_healthy
@@ -28,10 +27,8 @@ services:
     restart: unless-stopped
     environment:
       - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Run scripts/setup_docker.sh first}
       - POSTGRES_DB=recruit_lens
-    ports:
-      - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

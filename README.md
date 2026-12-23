@@ -62,7 +62,7 @@ Recruit Lens enforces two non-negotiable architectural boundaries:
 
 | 1. Secure Recruiter Login | 2. Requisitions Command Center |
 | :---: | :---: |
-| ![Login Screen](docs/screenshots/01_login_screen.png) | ![Requisitions Screen](docs/screenshots/02_requisitions_screen.png) |
+| | ![Requisitions Screen](docs/screenshots/02_requisitions_screen.png) |
 | **3. Ranked Candidates Table** | **4. Evidence-Grounded Candidate Dossier** |
 | ![Ranked Table](docs/screenshots/03_candidates_table.png) | ![Candidate Dossier](docs/screenshots/04_candidate_dossier.png) |
 | **5. Hiring Pipeline Kanban Board** | **6. Recruiter Settings & Blind Review Mode** |
@@ -127,19 +127,20 @@ Run the containerized stack (PostgreSQL 16 + FastAPI Backend + Production Fronte
 git clone https://github.com/mhd-sajad/Recruit-Lens.git
 cd Recruit-Lens
 
-# 2. Start PostgreSQL and Application services
+# 2. Generate the two secrets Docker needs (kept in .env, which git ignores)
+scripts/setup_docker.sh
+
+# 3. Start PostgreSQL and the application
 docker compose up -d --build
 
-# 3. Seed synthetic demo workspace
-docker compose exec app python /app/scripts/seed_demo_workspace.py
+# 4. Create the first admin (asks for a password)
+docker compose exec app python /app/scripts/create_user.py --email you@example.com --role admin
 
-# 4. Access the web portal
-open http://localhost:8000
+# 5. Open http://localhost:8000
 ```
 
-**Default Production Credentials:**
-- **Email:** `hr@recruitlens.local`
-- **Password:** `hr@recruitlens`
+There is no default account and no public sign-up. To try the app with made-up data, run
+`docker compose exec app python /app/scripts/seed_demo_workspace.py --email you@example.com`.
 
 ### Option B: Local Development Setup
 
@@ -149,8 +150,7 @@ open http://localhost:8000
 # 1. Setup and start the Backend engine
 cd backend
 uv sync --all-extras
-uv run alembic upgrade head
-uv run python ../scripts/seed_demo_workspace.py
+uv run python ../scripts/create_user.py --email you@example.com --role admin
 
 # Start development API server
 uv run uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000 --reload

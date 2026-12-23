@@ -6,6 +6,7 @@ from collections.abc import AsyncGenerator
 
 # clean_db drops every table, so point the app at throwaway data before it is imported.
 _tmp = tempfile.TemporaryDirectory(prefix="recruit-lens-tests-")
+os.environ["ENV_FILE"] = ""
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_tmp.name}/test.db"
 os.environ["DATA_DIR_NAME"] = _tmp.name
 

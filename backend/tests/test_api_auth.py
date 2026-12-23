@@ -123,3 +123,41 @@ async def test_auth_login_throttling() -> None:
         )
         assert res_throttled.status_code == 429
         assert "too many" in str(res_throttled.json()).lower()
+
+
+@pytest.mark.asyncio
+async def test_only_the_right_password_signs_in_and_logout_ends_the_session(
+    async_client: AsyncClient,
+) -> None:
+    good = "ValidPassword123!"
+    async with AsyncSessionLocal() as db:
+        db.add(User(email="hr@recruitlens.local", hashed_password=hash_password(good)))
+        await db.commit()
+
+    for email, password in [
+        ("hr@recruitlens.local", ""),
+        ("hr@recruitlens.local", good.lower()),
+        ("hr@recruitlens.local", good + " "),
+        ("nobody@recruitlens.local", good),
+    ]:
+        res = await async_client.post(
+            "/api/v1/auth/login", json={"email": email, "password": password}
+        )
+        assert res.status_code == 401, (email, password)
+
+    res = await async_client.post(
+        "/api/v1/auth/login", json={"email": "hr@recruitlens.local", "password": good}
+    )
+    assert res.status_code == 200
+    body = {"refresh_token": res.json()["refresh_token"]}
+
+    assert (await async_client.post("/api/v1/auth/logout", json=body)).status_code == 204
+    assert (await async_client.post("/api/v1/auth/refresh", json=body)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_requirement_reader_needs_a_signed_in_user(async_client: AsyncClient) -> None:
+    res = await async_client.post(
+        "/api/v1/jobs/extract-requirements", json={"raw_text": "Python engineer wanted"}
+    )
+    assert res.status_code == 401

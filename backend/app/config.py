@@ -1,17 +1,22 @@
 """Application configuration module using pydantic-settings."""
 
+import os
+import secrets
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+MIN_SECRET_LENGTH = 32
 
 
 class Settings(BaseSettings):
     """Application settings validated at runtime."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=os.environ.get("ENV_FILE", str(ROOT / ".env")),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -29,9 +34,7 @@ class Settings(BaseSettings):
     ]
 
     # Paths (Dynamically resolved relative to project root, no hardcoded absolute paths)
-    PROJECT_ROOT: Path = Field(
-        default_factory=lambda: Path(__file__).resolve().parent.parent.parent
-    )
+    PROJECT_ROOT: Path = ROOT
     DATA_DIR_NAME: str = "data"
 
     # Database
@@ -39,8 +42,8 @@ class Settings(BaseSettings):
 
     # Authentication & JWT
     JWT_SECRET_KEY: str = Field(
-        default="recruitlens-dev-secret-key-change-in-production-123456789",
-        description="Secret key for JWT signature",
+        default="",
+        description="Signs sessions and download links. Required in production.",
     )
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=60, ge=5, le=1440)
@@ -79,11 +82,6 @@ class Settings(BaseSettings):
         default="", description="Optional Supabase Postgres connection string"
     )
 
-    # Demo & Admin Credentials (read strictly from env, no default password)
-    DEMO_MODE: bool = Field(default=False, description="Enable demo mode")
-    DEMO_EMAIL: str = Field(default="", description="Demo email loaded from environment")
-    DEMO_PASSWORD: str = Field(default="", description="Demo password loaded from environment")
-
     # Security & Policies
     LOGIN_MAX_FAILED_ATTEMPTS: int = 5
     LOGIN_LOCKOUT_MINUTES: int = 15
@@ -106,6 +104,28 @@ class Settings(BaseSettings):
                     pass
             return [origin.strip() for origin in value.split(",") if origin.strip()]
         return value
+
+    @model_validator(mode="after")
+    def require_signing_secret(self) -> Self:
+        """Production needs its own secret; elsewhere one is generated once and kept in data_dir."""
+        key = self.JWT_SECRET_KEY
+        if self.ENVIRONMENT == "production":
+            # "change-in-production" was part of the key this project used to ship with.
+            if len(key) < MIN_SECRET_LENGTH or "change-in-production" in key:
+                raise ValueError(
+                    "Set JWT_SECRET_KEY to a random value of at least 32 characters, "
+                    "for example from: openssl rand -hex 32"
+                )
+        elif not key:
+            path = self.data_dir / "jwt_secret"
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w") as f:
+                    f.write(secrets.token_hex(32))
+            except FileExistsError:
+                pass
+            self.JWT_SECRET_KEY = path.read_text().strip()
+        return self
 
     @property
     def data_dir(self) -> Path:

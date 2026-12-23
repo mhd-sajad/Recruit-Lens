@@ -25,15 +25,16 @@ Ensure Docker and Docker Compose are installed:
 git clone https://github.com/mhd-sajad/Recruit-Lens.git
 cd Recruit-Lens
 
-# 2. Start services (PostgreSQL 16 + FastAPI + Static React Frontend)
+# 2. Generate the two secrets Docker needs
+scripts/setup_docker.sh
+
+# 3. Start services (PostgreSQL 16 + FastAPI + static React frontend)
 docker compose up -d --build
 
-# 3. Seed demo accounts and candidate data
-docker compose exec app python /app/backend/../scripts/seed_demo_workspace.py
+# 4. Create the first admin (asks for a password)
+docker compose exec app python /app/scripts/create_user.py --email you@example.com --role admin
 
-# 4. Open in browser
-# http://localhost:8000
-# Login: hr@recruitlens.local / hr@recruitlens
+# 5. Open http://localhost:8000
 ```
 
 ---
@@ -49,9 +50,6 @@ docker compose exec app python /app/backend/../scripts/seed_demo_workspace.py
 4. Set Repository Secrets in Space Settings:
    - `DATABASE_URL`: `sqlite+aiosqlite:///app/data/recruit_lens.db` (or external Supabase PostgreSQL URL).
    - `JWT_SECRET_KEY`: Generate with `openssl rand -hex 32`.
-   - `DEMO_MODE`: `true`
-   - `DEMO_EMAIL`: `hr@recruitlens.local`
-   - `DEMO_PASSWORD`: `hr@recruitlens`
    - `GROQ_API_KEY`: *(Optional)* Your Groq API key for generative LLM text synthesis.
 5. Push the repository to the Hugging Face Space git remote:
    ```bash
@@ -79,9 +77,6 @@ If Hugging Face Docker is blocked due to payment verification, Render provides a
    - `DATABASE_URL`: Your Supabase connection string.
    - `JWT_SECRET_KEY`: Secure 64-char hex string.
    - `ENVIRONMENT`: `production`.
-   - `DEMO_MODE`: `true`
-   - `DEMO_EMAIL`: `hr@recruitlens.local`
-   - `DEMO_PASSWORD`: `hr@recruitlens`
    - `CORS_ORIGINS`: `["https://your-frontend.pages.dev"]`
 4. Deploy service. The health check endpoint is `/health`. Render exposes port 8000 automatically.
 

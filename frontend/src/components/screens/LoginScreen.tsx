@@ -1,25 +1,21 @@
 import React, { useState } from "react";
-import { Mail, Lock, User, AlertCircle, ArrowLeft } from "lucide-react";
+import { Mail, Lock, AlertCircle, ArrowLeft } from "lucide-react";
 import { BrandLogo } from "../common/BrandLogo";
 import { useAuth } from "../../context/AuthContext";
 
 interface LoginScreenProps {
-  initialTab?: "login" | "signup";
   redirectAfter?: string;
   onNavigateHome?: () => void;
   onLoginSuccess?: (path: string) => void;
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
-  initialTab = "login",
   redirectAfter,
   onNavigateHome,
   onLoginSuccess,
 }) => {
   const { login } = useAuth();
-  const [activeTab, setActiveTab] = useState<"login" | "signup">(initialTab);
-  const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("hr@recruitlens.local");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,20 +24,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     e.preventDefault();
     setError(null);
 
-    const effectivePassword = password.trim() || (email.trim() === "hr@recruitlens.local" ? "hr@recruitlens" : "");
-    if (!email.trim() || !effectivePassword) {
-      setError("Please provide both email and password.");
-      return;
-    }
-
-    if (activeTab === "signup" && !fullName.trim()) {
-      setError("Please provide your name.");
-      return;
-    }
-
     setLoading(true);
     try {
-      await login(email.trim(), effectivePassword);
+      await login(email.trim(), password);
       const target = redirectAfter || "/requisitions";
       if (onLoginSuccess) {
         onLoginSuccess(target);
@@ -85,86 +70,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </button>
         </div>
 
-        {/* Tab Toggle: Log in / Sign up */}
-        <div
-          role="tablist"
-          className="flex mt-3 border border-[var(--border-default)] rounded-lg overflow-hidden p-0.5 bg-[var(--bg-subtle)]"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "login"}
-            onClick={() => {
-              setActiveTab("login");
-              setError(null);
-            }}
-            className={`flex-1 min-h-[36px] text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-              activeTab === "login"
-                ? "bg-indigo-600 text-white shadow-xs"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            Log in
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "signup"}
-            onClick={() => {
-              setActiveTab("signup");
-              setError(null);
-            }}
-            className={`flex-1 min-h-[36px] text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-              activeTab === "signup"
-                ? "bg-indigo-600 text-white shadow-xs"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            Sign up
-          </button>
-        </div>
-
-        <div className="mt-4 mb-4">
-          <h2 className="text-base font-bold text-[var(--text-primary)]">
-            {activeTab === "login" ? "Sign in to Recruiter Portal" : "Create Recruiter Account"}
-          </h2>
+        <div className="mt-2 mb-4">
+          <h2 className="text-base font-bold text-[var(--text-primary)]">Sign in</h2>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            {activeTab === "login"
-              ? "Access your requisitions, candidate dossiers, and pipelines."
-              : "Set up your recruiter profile to screen and rank candidate resumes."}
+            Accounts are created by your administrator.
           </p>
         </div>
 
         {error && (
-          <div className="p-3 mb-4 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs flex items-start gap-2">
+          <div role="alert" className="p-3 mb-4 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs flex items-start gap-2">
             <AlertCircle size={16} className="shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {activeTab === "signup" && (
-            <div>
-              <label
-                htmlFor="fullName"
-                className="block text-xs font-semibold text-[var(--text-primary)] mb-1"
-              >
-                Full Name
-              </label>
-              <div className="relative">
-                <User size={15} className="absolute left-3 top-2.5 text-[var(--text-secondary)]" />
-                <input
-                  id="fullName"
-                  type="text"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="e.g. Jane Doe"
-                  className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-primary)] focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-            </div>
-          )}
-
           <div>
             <label
               htmlFor="email"
@@ -179,6 +99,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                autoComplete="username"
                 placeholder="recruiter@company.com"
                 required
                 className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-primary)] focus:outline-none focus:border-indigo-500"
@@ -200,7 +121,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
+                autoComplete="current-password"
                 required
                 className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-primary)] focus:outline-none focus:border-indigo-500"
               />
@@ -214,31 +135,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           >
             {loading ? (
               <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-            ) : activeTab === "login" ? (
-              "Sign In to Recruiter Portal"
             ) : (
-              "Create Recruiter Account"
+              "Sign in"
             )}
           </button>
         </form>
-
-        {/* Demo Account Info */}
-        <div className="mt-5 pt-4 border-t border-[var(--border-default)] text-center">
-          <button
-            type="button"
-            onClick={() => {
-              setEmail("hr@recruitlens.local");
-              setPassword("hr@recruitlens");
-              setError(null);
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-400 border border-indigo-500/20 transition-colors cursor-pointer"
-          >
-            Deploy HR: hr@recruitlens.local / hr@recruitlens
-          </button>
-          <p className="text-[10px] text-[var(--text-tertiary)] mt-1.5 font-mono">
-            Role: Recruiter · Click to auto-fill
-          </p>
-        </div>
       </div>
     </div>
   );

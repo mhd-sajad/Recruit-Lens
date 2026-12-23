@@ -7,15 +7,14 @@ import { Drawer } from "./components/common/Drawer";
 import { LoadingState, EmptyState, ErrorState } from "./components/common/StateViews";
 
 describe("App & Login Screen", () => {
-  it("renders heading and clean login inputs when demo mode is off", () => {
+  it("shows an empty login form with no account or password in it", () => {
     localStorage.clear();
     window.history.pushState({}, "", "/login");
     render(<App />);
     expect(screen.getByRole("heading", { name: "Recruit Lens", level: 1 })).toBeInTheDocument();
-    expect(screen.queryByText(/Demo Mode Active:/i)).not.toBeInTheDocument();
-    expect(screen.getByLabelText(/Email Address/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Password/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Sign In to Recruiter Portal/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Email Address/i)).toHaveValue("");
+    expect(screen.getByLabelText(/Password/i)).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
   });
 });
 

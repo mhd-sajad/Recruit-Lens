@@ -9,7 +9,7 @@ from typing import Any
 
 import jwt
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError
+from argon2.exceptions import InvalidHashError, VerificationError
 
 from app.config import settings
 
@@ -22,7 +22,8 @@ _hasher = PasswordHasher(
     salt_len=16,
 )
 
-# In-memory login throttle tracking: identifier -> list of failed attempt timestamps
+# identifier -> failed attempt times
+# shortcut: kept per process, so two web workers allow twice the attempts; move to the DB if that matters
 _failed_logins: dict[str, list[datetime]] = defaultdict(list)
 
 
@@ -72,16 +73,21 @@ def reset_failed_logins(identifier: str) -> None:
     _failed_logins.pop(identifier, None)
 
 
+# Checked when the account does not exist, so both cases take the same time.
+_UNKNOWN_USER_HASH = _hasher.hash(uuid.uuid4().hex)
+
+
 def hash_password(password: str) -> str:
     """Hash plaintext password using Argon2id."""
     return _hasher.hash(password)
 
 
-def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify password against Argon2id hash."""
+def verify_password(plain_password: str, hashed_password: str | None) -> bool:
+    """Verify password against Argon2id hash. None means there is no such account."""
     try:
-        return _hasher.verify(hashed_password, plain_password)
-    except (VerifyMismatchError, Exception):
+        matches = _hasher.verify(hashed_password or _UNKNOWN_USER_HASH, plain_password)
+        return matches and hashed_password is not None
+    except (VerificationError, InvalidHashError):
         return False
 
 

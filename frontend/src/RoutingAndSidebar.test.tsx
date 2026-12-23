@@ -58,7 +58,7 @@ describe("Routing, Sidebar, and Access Verification Suite", () => {
     expect(screen.getByText(/Candidate #6299/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "How it Works" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Log in" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Sign up" })).toBeInTheDocument();
+    expect(screen.queryByText(/sign up/i)).not.toBeInTheDocument();
 
     // No sidebar navigation element should exist on Home
     expect(screen.queryByRole("complementary", { name: /Main Navigation/i })).not.toBeInTheDocument();

@@ -14,7 +14,7 @@ export const HowItWorksScreen: React.FC<HowItWorksScreenProps> = ({ onNavigate }
     if (isAuthenticated) {
       onNavigate("/requisitions");
     } else {
-      onNavigate("/login?tab=signup&redirect=%2Frequisitions");
+      onNavigate("/login?redirect=%2Frequisitions");
     }
   };
 
@@ -248,10 +248,10 @@ export const HowItWorksScreen: React.FC<HowItWorksScreenProps> = ({ onNavigate }
               </button>
             ) : (
               <button
-                onClick={() => onNavigate("/login?tab=signup")}
+                onClick={() => onNavigate("/login")}
                 className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs transition-colors cursor-pointer"
               >
-                Sign up
+                Log in
               </button>
             )}
           </div>

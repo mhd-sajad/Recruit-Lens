@@ -54,7 +54,8 @@ async def login(
     result = await db.execute(select(User).where(User.email == payload.email.lower()))
     user = result.scalar_one_or_none()
 
-    if user is None or not verify_password(payload.password, user.hashed_password):
+    password_ok = verify_password(payload.password, user.hashed_password if user else None)
+    if user is None or not password_ok:
         record_failed_login(throttle_key)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -194,6 +195,21 @@ async def refresh_access_token(
         refresh_token=new_refresh_jwt,
         expires_in_seconds=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
     )
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(
+    payload: RefreshTokenRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    """End the session that this refresh token belongs to. Unknown tokens are ignored."""
+    decoded = decode_token(payload.refresh_token)
+    if decoded and decoded.get("type") == "refresh":
+        await db.execute(
+            update(RefreshTokenRecord)
+            .where(RefreshTokenRecord.token_family == decoded.get("token_family"))
+            .values(is_revoked=True)
+        )
 
 
 @router.get("/me", response_model=UserResponse)

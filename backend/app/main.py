@@ -20,7 +20,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from app import __version__
 from app.api.v1 import api_v1_router
 from app.config import settings
-from app.db.session import AsyncSessionLocal, init_db
+from app.db.session import AsyncSessionLocal, migrate_db
 from app.logging import request_id_ctx, setup_logging
 from app.middleware import RequestIdMiddleware
 
@@ -50,7 +50,7 @@ class EchoPayload(BaseModel):
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Application lifespan management."""
     setup_logging(log_level=settings.LOG_LEVEL, log_format=settings.LOG_FORMAT)
-    await init_db()
+    await migrate_db()
     yield
 
 

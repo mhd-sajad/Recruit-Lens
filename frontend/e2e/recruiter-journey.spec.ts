@@ -48,9 +48,9 @@ test.describe("Recruiter Journey End-to-End Suite", () => {
     });
 
     // Fill credentials and authenticate
-    await page.getByLabel(/Email Address/i).fill(process.env.DEMO_EMAIL || "hr@recruitlens.local");
-    await page.getByLabel(/Password/i).fill(process.env.DEMO_PASSWORD || "hr@recruitlens");
-    await page.getByRole("button", { name: /Sign in to Recruiter Portal/i }).click();
+    await page.getByLabel(/Email Address/i).fill(process.env.E2E_EMAIL!);
+    await page.getByLabel(/Password/i).fill(process.env.E2E_PASSWORD!);
+    await page.getByRole("button", { name: "Sign in" }).click();
 
     // 2. Requisitions Command Center Screen
     await expect(page.getByRole("heading", { name: "Requisitions", level: 1 })).toBeVisible({ timeout: 15000 });

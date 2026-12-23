@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback } from "react";
 export type AppRoute =
   | { name: "home" }
   | { name: "how-it-works" }
-  | { name: "login"; redirectAfter?: string; initialTab?: "login" | "signup" }
+  | { name: "login"; redirectAfter?: string }
   | { name: "requisitions" }
   | { name: "requisitions-new"; step?: number }
   | { name: "job-dashboard"; jobId: string }
@@ -32,9 +32,7 @@ export function parsePath(pathname: string, search = ""): AppRoute {
 
   if (normalized === "/login") {
     const redirectAfter = params.get("redirect") || undefined;
-    const tabParam = params.get("tab");
-    const initialTab = tabParam === "signup" ? "signup" : "login";
-    return { name: "login", redirectAfter, initialTab };
+    return { name: "login", redirectAfter };
   }
 
   if (normalized === "/requisitions") {
@@ -111,7 +109,6 @@ export function buildPath(route: AppRoute): string {
     case "login": {
       const query = new URLSearchParams();
       if (route.redirectAfter) query.set("redirect", route.redirectAfter);
-      if (route.initialTab === "signup") query.set("tab", "signup");
       const qs = query.toString();
       return qs ? `/login?${qs}` : "/login";
     }

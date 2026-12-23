@@ -31,7 +31,7 @@ import type {
 
 const BASE_URL = import.meta.env.VITE_API_URL || "";
 
-class ApiError extends Error {
+export class ApiError extends Error {
   status: number;
   data: unknown;
 
@@ -93,6 +93,13 @@ export const api = {
     return request<TokenResponse>("/api/v1/auth/login", {
       method: "POST",
       body: JSON.stringify(credentials),
+    });
+  },
+
+  logout: async (refreshToken: string): Promise<void> => {
+    return request<void>("/api/v1/auth/logout", {
+      method: "POST",
+      body: JSON.stringify({ refresh_token: refreshToken }),
     });
   },
 

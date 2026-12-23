@@ -353,11 +353,10 @@ const MainAppContent: React.FC<MainAppContentProps> = ({ initialPath }) => {
     return <HowItWorksScreen onNavigate={navigate} />;
   }
 
-  // PUBLIC SCREEN 3: Login & Sign Up ("/login")
+  // PUBLIC SCREEN 3: Login ("/login")
   if (currentRoute.name === "login") {
     return (
       <LoginScreen
-        initialTab={currentRoute.initialTab}
         redirectAfter={currentRoute.redirectAfter}
         onNavigateHome={() => navigate("/")}
         onLoginSuccess={(target) => navigate(target)}
@@ -383,7 +382,6 @@ const MainAppContent: React.FC<MainAppContentProps> = ({ initialPath }) => {
   if (!isAuthenticated) {
     return (
       <LoginScreen
-        initialTab="login"
         redirectAfter={typeof window !== "undefined" ? window.location.pathname : undefined}
         onNavigateHome={() => navigate("/")}
         onLoginSuccess={(target) => navigate(target)}

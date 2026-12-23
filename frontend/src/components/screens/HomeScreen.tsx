@@ -14,7 +14,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
     if (isAuthenticated) {
       onNavigate("/requisitions");
     } else {
-      onNavigate("/login?tab=signup&redirect=%2Frequisitions");
+      onNavigate("/login?redirect=%2Frequisitions");
     }
   };
 
@@ -45,7 +45,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
               <div className="flex items-center gap-3">
                 <div className="hidden sm:flex flex-col text-right">
                   <span className="text-xs font-semibold text-[var(--text-primary)]">
-                    {user?.email || "hr@recruitlens.local"}
+                    {user?.email}
                   </span>
                   <span className="text-[10px] text-indigo-400 font-mono font-medium">
                     Recruiter
@@ -62,16 +62,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
             ) : (
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => onNavigate("/login?tab=login")}
-                  className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors px-3 py-1.5 rounded-md hover:bg-[var(--bg-subtle)]"
-                >
-                  Log in
-                </button>
-                <button
-                  onClick={() => onNavigate("/login?tab=signup")}
+                  onClick={() => onNavigate("/login")}
                   className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs transition-colors cursor-pointer"
                 >
-                  Sign up
+                  Log in
                 </button>
               </div>
             )}
@@ -121,8 +115,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
 
                 <p className="text-xs text-[var(--text-secondary)]">
                   {isAuthenticated
-                    ? `Signed in as ${user?.email || "hr@recruitlens.local"}. This takes you straight to Requisitions.`
-                    : "New here? You will sign up or log in first, then land on Requisitions."}
+                    ? `Signed in as ${user?.email}. This takes you straight to Requisitions.`
+                    : "You will log in first, then land on Requisitions."}
                 </p>
               </div>
 
@@ -378,7 +372,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate }) => {
               Ready to see it in action?
             </h2>
             <p className="text-sm text-[var(--text-secondary)] mb-8">
-              Sign up with the demo account and screen your first requisition.
+              Log in and screen your first requisition.
             </p>
             <button
               onClick={handleTryItOut}

@@ -3,16 +3,15 @@
 Seed script for Recruit Lens Demo Workspace.
 
 Creates:
-1. Demo Recruiter Admin Account (configured via DEMO_EMAIL and DEMO_PASSWORD env vars)
-2. Realistic active Job Requisitions with extracted requirements
-3. Synthetic candidate evaluations across tiers (FastTrack, Review, Hold, Reject)
-4. Grounded evidence chunks and interview scorecards
+1. Realistic active Job Requisitions with extracted requirements
+2. Synthetic candidate evaluations across tiers (FastTrack, Review, Hold, Reject)
+3. Grounded evidence chunks and interview scorecards
+The account must exist already: python scripts/seed_demo_workspace.py --email you@example.com
 Strictly synthetic data: zero candidate PII and zero real resumes.
 """
 
+import argparse
 import asyncio
-from datetime import UTC, datetime
-import os
 from pathlib import Path
 import sys
 
@@ -23,8 +22,6 @@ if str(backend_path) not in sys.path:
 
 from sqlalchemy import select
 
-from app.auth.security import hash_password
-from app.db.base import Base
 from app.db.models import (
     Evaluation,
     EvidenceChunkModel,
@@ -32,62 +29,19 @@ from app.db.models import (
     Resume,
     User,
 )
-from app.db.session import AsyncSessionLocal, engine
+from app.db.session import AsyncSessionLocal, migrate_db
 
 
-async def seed() -> None:
+async def seed(email: str) -> None:
     print("==> Initializing Recruit Lens Demo Workspace...")
 
-    # Ensure tables exist
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    await migrate_db()
 
     async with AsyncSessionLocal() as session:
-        # 1. Create or retrieve deployment HR account
-        admin_email = os.environ.get("DEMO_EMAIL", "hr@recruitlens.local").strip().lower()
-        admin_password = os.environ.get("DEMO_PASSWORD", "hr@recruitlens").strip()
-
-        # Clean up any legacy or demo accounts (e.g. admin@recruitlens.local, workflow_lead@recruitlens.local)
-        all_users_res = await session.execute(select(User))
-        all_users = all_users_res.scalars().all()
-
-        target_user = None
-        for u in all_users:
-            if u.email.lower() == admin_email:
-                target_user = u
-                target_user.hashed_password = hash_password(admin_password)
-                target_user.role = "admin"
-                target_user.is_active = True
-
-        if target_user is None:
-            target_user = User(
-                email=admin_email,
-                hashed_password=hash_password(admin_password),
-                full_name="Lead HR Recruiter",
-                role="admin",
-                api_key="lens_hr_api_key_for_mcp_evaluation_12345",  # gitleaks:allow
-            )
-            session.add(target_user)
-            await session.flush()
-            print(f"  [+] Created Deployment User: {admin_email}")
-        else:
-            print(f"  [*] Deployment User: {admin_email} updated and active.")
-
-        # Reassign data and remove any other accounts so only hr@recruitlens.local exists
-        for u in all_users:
-            if u.id != target_user.id:
-                print(f"  [-] Removing old account: {u.email}")
-                # Reassign jobs and evaluations to target_user
-                jobs_res = await session.execute(select(Job).where(Job.user_id == u.id))
-                for j in jobs_res.scalars().all():
-                    j.user_id = target_user.id
-                evals_res = await session.execute(select(Evaluation).where(Evaluation.user_id == u.id))
-                for ev in evals_res.scalars().all():
-                    ev.user_id = target_user.id
-                await session.delete(u)
-
-        await session.commit()
-        user = target_user
+        found = await session.execute(select(User).where(User.email == email.lower()))
+        user = found.scalar_one_or_none()
+        if user is None:
+            sys.exit(f"No account '{email}'. Create it first with scripts/create_user.py")
 
         # 2. Check if jobs are already seeded
         existing_jobs_res = await session.execute(select(Job).where(Job.user_id == user.id))
@@ -267,4 +221,6 @@ Education: Master's or PhD preferred.""",
 
 
 if __name__ == "__main__":
-    asyncio.run(seed())
+    parser = argparse.ArgumentParser(description="Add synthetic demo jobs to an account")
+    parser.add_argument("--email", required=True)
+    asyncio.run(seed(parser.parse_args().email))
