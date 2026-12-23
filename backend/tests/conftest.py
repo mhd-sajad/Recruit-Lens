@@ -1,13 +1,20 @@
 """Pytest fixtures for backend test suite."""
 
+import os
+import tempfile
 from collections.abc import AsyncGenerator
 
-import pytest
-from httpx import ASGITransport, AsyncClient
+# clean_db drops every table, so point the app at throwaway data before it is imported.
+_tmp = tempfile.TemporaryDirectory(prefix="recruit-lens-tests-")
+os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_tmp.name}/test.db"
+os.environ["DATA_DIR_NAME"] = _tmp.name
 
-from app.db.base import Base
-from app.db.session import engine
-from app.main import app
+import pytest  # noqa: E402
+from httpx import ASGITransport, AsyncClient  # noqa: E402
+
+from app.db.base import Base  # noqa: E402
+from app.db.session import engine  # noqa: E402
+from app.main import app  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

@@ -1032,6 +1032,18 @@ Recruit Lens is an explainable, evidence-grounded candidate evaluation and recru
   - `README.md` formatting verified.
   - `scripts/verify_eval_provenance.py` and `scripts/make_report.py` continue to pass with 0 errors.
 
+## Section 4b: Refinement Log (from December 2026)
+
+This log records the refinement plan approved on 23 December 2026. Where it disagrees with an
+older entry above, this log is right.
+
+### Checkpoint 0: Backups and safe tests
+- **What it is:** `scripts/backup.py` saves and restores the database with the stored resumes. The test suite runs on throwaway data.
+- **Why:** The tests used to drop every table in the real local database, so running them deleted real jobs and candidates.
+- **How it works:** `backend/tests/conftest.py` points the app at a temporary folder before the app is imported. A backup uses SQLite's own copy function, so it is consistent while the app is open. A restore checks the archive before it changes anything, and saves the current data first.
+- **How it helps:** You can run the tests or try a risky change without losing candidates.
+- **Alternatives rejected:** A separate `.env.test` file (easy to forget, and forgetting it wipes data); copying the database file directly (can catch it halfway through a write).
+
 ---
 
 ## 5. Five-Minute Interactive Demo Script & Technical Presentation Guide

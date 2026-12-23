@@ -5,6 +5,7 @@
 
 # Data directory
 /data/
+/backups/
 
 # Holdouts & CSV audits containing resume text
 docs/parser_holdout_*.csv
