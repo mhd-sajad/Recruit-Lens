@@ -181,7 +181,6 @@ async def test_blind_review_never_names_the_candidate(async_client: AsyncClient)
     for path in (
         f"evaluations/{ev_id}",
         f"evaluations/job/{job_id}",
-        f"evaluations/{ev_id}/emails",
         f"evaluations/{ev_id}/interview-feedback",
         f"evaluations/{ev_id}/export",
         f"evaluations/job/{job_id}/export/csv",
@@ -197,11 +196,7 @@ async def test_blind_review_never_names_the_candidate(async_client: AsyncClient)
     assert "led the payments team in Python" in json.dumps(detail)
     assert " will mentor others" in detail["raw_text"]
 
-    emails = await async_client.get(f"/api/v1/evaluations/{ev_id}/emails", headers=auth)
-    blocked = await async_client.put(
-        f"/api/v1/evaluations/emails/{emails.json()[0]['id']}", json={"body": "x"}, headers=auth
-    )
-    assert blocked.status_code == 409
+    assert (await async_client.get("/api/v1/emails/", headers=auth)).status_code == 409
 
 
 async def test_reviewer_cannot_change_anything(async_client: AsyncClient) -> None:
@@ -213,7 +208,7 @@ async def test_reviewer_cannot_change_anything(async_client: AsyncClient) -> Non
         ("PUT", f"jobs/{job_id}"),
         ("DELETE", f"evaluations/{ev_id}"),
         ("POST", f"evaluations/{ev_id}/stage"),
-        ("POST", f"evaluations/{ev_id}/generate-llm"),
+        ("POST", f"evaluations/{ev_id}/write"),
     ):
         res = await async_client.request(
             method, f"/api/v1/{path}", json={"to_stage": "held"}, headers=auth

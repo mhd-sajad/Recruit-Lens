@@ -207,8 +207,7 @@ async def test_recruiter_decision_workflow_state_machine_and_audit() -> None:
 
         # 5. GDPR Hard Delete Candidate
         res_del = await client.delete(
-            f"/api/v1/evaluations/{eval_id}/hard-delete",
+            f"/api/v1/evaluations/{eval_id}",
             headers={"Authorization": f"Bearer {token}"},
         )
-        assert res_del.status_code == 200
-        assert res_del.json()["status"] == "purged"
+        assert res_del.status_code == 204

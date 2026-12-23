@@ -2,17 +2,39 @@
 
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.scoring import Screening
 from app.core.screening import screen_resume, screening_key
-from app.db.models import BackgroundTask, EmailRecord, Evaluation, Job, Resume
+from app.db.models import BackgroundTask, Evaluation, Job, Resume
 from app.db.session import AsyncSessionLocal
-from app.llm.emails import draft_emails
 from app.llm.writer import dump, template_questions, template_summary
 
 logger = logging.getLogger(__name__)
+
+
+async def queue_screening(db: AsyncSession, job: Job) -> BackgroundTask:
+    """Ask the worker to check a job. The caller commits."""
+    waiting = await db.scalars(
+        select(BackgroundTask).where(
+            BackgroundTask.user_id == job.user_id, BackgroundTask.status == "pending"
+        )
+    )
+    for task in waiting:
+        if task.payload_json.get("job_id") == job.id:
+            return task  # it has not started, so it will see the latest resumes and requirements
+    task = BackgroundTask(
+        user_id=job.user_id,
+        task_type="batch_ingestion",
+        status="pending",
+        total=await db.scalar(select(func.count(Resume.id)).where(Resume.job_id == job.id)) or 0,
+        payload_json={"job_id": job.id},
+        result_json={},
+    )
+    db.add(task)
+    await db.flush()
+    return task
 
 
 async def process_batch_ingestion(task_id: str) -> None:
@@ -77,22 +99,8 @@ async def _screen_one(db: AsyncSession, resume_id: str, job_id: str) -> None:
     saved = await db.scalar(select(Evaluation).where(Evaluation.resume_id == resume_id))
     if saved and saved.evidence_hash == screening_key(resume, job):
         return
-    evaluation, result, parsed = await screen_resume(db, resume, job)
+    evaluation, result = await screen_resume(db, resume, job)
     use_templates(evaluation, result)
-    if saved is None:
-        await db.flush()
-        db.add_all(
-            EmailRecord(
-                user_id=job.user_id,
-                evaluation_id=evaluation.id,
-                recipient_email=parsed.pii.email or "",
-                email_type=draft.kind,
-                subject=draft.subject,
-                body=draft.body,
-                status="draft",
-            )
-            for draft in draft_emails(parsed.pii, job.title, result)
-        )
 
 
 def use_templates(evaluation: Evaluation, result: Screening) -> None:

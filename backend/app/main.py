@@ -1,5 +1,6 @@
 """FastAPI application entrypoint for Recruit Lens with security headers, /ready, and /metrics."""
 
+import asyncio
 import os
 import resource
 import time
@@ -25,6 +26,7 @@ from app.config import settings
 from app.db.session import AsyncSessionLocal, migrate_db
 from app.logging import request_id_ctx, setup_logging
 from app.middleware import RequestIdMiddleware
+from app.worker.runner import run_worker
 
 _START_TIME = time.time()
 
@@ -53,7 +55,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Application lifespan management."""
     setup_logging(log_level=settings.LOG_LEVEL, log_format=settings.LOG_FORMAT)
     await migrate_db()
+    if not settings.WORKER_IN_APP:
+        yield
+        return
+    stop = asyncio.Event()
+    worker = asyncio.create_task(run_worker(stop))
     yield
+    stop.set()
+    # A batch in progress is not waited for: it carries on at the next start.
+    await asyncio.wait([worker], timeout=5)
+    worker.cancel()
 
 
 class FrontendFiles(StaticFiles):

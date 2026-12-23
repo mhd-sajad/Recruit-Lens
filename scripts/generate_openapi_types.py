@@ -28,20 +28,27 @@ TYPE_MAPPING = {
 
 def python_type_to_ts(schema: dict, openapi_schemas: dict) -> str:
     if "$ref" in schema:
-        ref_name = schema["$ref"].split("/")[-1]
-        return ref_name
+        return schema["$ref"].split("/")[-1].replace("-", "")
 
     if "anyOf" in schema:
         types = [python_type_to_ts(s, openapi_schemas) for s in schema["anyOf"]]
         return " | ".join(types)
 
+    if "const" in schema:
+        return json.dumps(schema["const"])
     t = schema.get("type")
     if t == "null":
         return "null"
     if t == "array":
         items = schema.get("items", {})
         item_ts = python_type_to_ts(items, openapi_schemas)
-        return f"{item_ts}[]"
+        return f"({item_ts})[]" if " | " in item_ts else f"{item_ts}[]"
+    elif t == "object" and isinstance(schema.get("additionalProperties"), dict):
+        value = python_type_to_ts(schema["additionalProperties"], openapi_schemas)
+        names = schema.get("propertyNames", {})
+        if names:
+            return f"Partial<Record<{python_type_to_ts(names, openapi_schemas)}, {value}>>"
+        return f"Record<string, {value}>"
     elif t in TYPE_MAPPING:
         if t == "string" and "enum" in schema:
             return " | ".join(f'"{e}"' for e in schema["enum"])
@@ -61,15 +68,17 @@ def generate_ts():
         " * Generated from FastAPI OpenAPI schema.",
         " */",
         "",
-        'export type CandidateTier = "FastTrack" | "Review" | "Hold" | "Reject" | "Abstain";',
-        'export type RecruiterDecision = "pending" | "shortlisted" | "interviewed" | "held" | "rejected" | "hired";',
-        'export type EvaluationStage = "screened" | "shortlisted" | "interview_scheduled" | "interviewed" | "offer_extended" | "hired" | "rejected" | "held";',
-        "",
     ]
 
     for name, s in sorted(schemas.items()):
+        if "enum" in s:
+            lines.append(f"export type {name} = {python_type_to_ts(s, schemas)};\n")
+            continue
+        name = name.replace("-", "")
         props = s.get("properties", {})
-        required = set(s.get("required", []))
+        # The API always sends every field, so only what we send can leave some out.
+        is_input = name.endswith(("Request", "Create", "Edit", "Update"))
+        required = set(s.get("required", [])) if is_input else set(props)
         desc = s.get("description", "")
 
         if desc:

@@ -11,7 +11,6 @@ from app.core.privacy import blind
 from app.core.screening import ask_about
 from app.db.models import Evaluation, User
 from app.db.session import get_db
-from app.llm.writer import dump
 
 router = APIRouter(prefix="/copilot", tags=["copilot"])
 
@@ -37,7 +36,7 @@ async def query_copilot(
     await db.commit()  # keeps the count of AI tokens used today
     response = CopilotQueryResponse(
         found=bool(passages),
-        statements=dump(statements),
+        statements=statements,
         citations=[CopilotCitation(id=p.id, section=p.section, text=p.text) for p in passages],
         source=source,
     )

@@ -99,9 +99,7 @@ async def _warnings(db: AsyncSession, resume: Resume, parsed: ResumeParseResult)
     return warnings
 
 
-async def screen_resume(
-    db: AsyncSession, resume: Resume, job: Job
-) -> tuple[Evaluation, Screening, ResumeParseResult]:
+async def screen_resume(db: AsyncSession, resume: Resume, job: Job) -> tuple[Evaluation, Screening]:
     """Read the resume if needed, check it and save the result. Keeps stage, notes and decisions."""
     saved = resume.parse_result_json or {}
     text, pages = resume.raw_text, saved.get("page_count")
@@ -153,7 +151,7 @@ async def screen_resume(
     evaluation.confidence = parsed.parse_confidence
     evaluation.breakdown_json = result.model_dump(mode="json")
     evaluation.evidence_hash = screening_key(resume, job)
-    return evaluation, result, parsed
+    return evaluation, result
 
 
 async def write_with_ai(db: AsyncSession, evaluation: Evaluation, user: User) -> Source:

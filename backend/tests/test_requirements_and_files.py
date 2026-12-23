@@ -2,6 +2,7 @@
 
 import io
 import zipfile
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -95,7 +96,9 @@ def test_word_and_pdf_versions_read_the_same(tmp_path: Path) -> None:
     assert word.sections == pdf.sections
 
 
-async def test_saved_requirements_are_the_ones_scored(async_client: AsyncClient) -> None:
+async def test_saved_requirements_are_the_ones_scored(
+    async_client: AsyncClient, run_queue: Callable[[], Awaitable[None]]
+) -> None:
     auth = await login()
     text = "Requirements:\n- Java and Kubernetes\n- 9 years of experience\n- PhD required"
     edited = {
@@ -124,6 +127,7 @@ async def test_saved_requirements_are_the_ones_scored(async_client: AsyncClient)
         f"/api/v1/resumes/upload/{job['id']}", headers=auth, **upload(("cv.docx", docx))
     )
     assert done.status_code == 202
+    await run_queue()
     async with AsyncSessionLocal() as db:
         evaluation = (await db.scalars(select(Evaluation))).one()
     found = {r["name"]: r["status"] for r in evaluation.breakdown_json["requirements"]}
@@ -137,7 +141,9 @@ async def test_saved_requirements_are_the_ones_scored(async_client: AsyncClient)
     assert found["Python"] == found["AWS or Terraform"] == found["Excel"] == "met"
 
 
-async def test_unusable_and_repeated_files_are_reported(async_client: AsyncClient) -> None:
+async def test_unusable_and_repeated_files_are_reported(
+    async_client: AsyncClient, run_queue: Callable[[], Awaitable[None]]
+) -> None:
     auth = await login()
     job = await async_client.post(
         "/api/v1/jobs/",
@@ -165,6 +171,7 @@ async def test_unusable_and_repeated_files_are_reported(async_client: AsyncClien
         "fake.docx": "Not a valid Word document",
     }
     again = await async_client.post(url, headers=auth, **upload(("again.docx", docx)))
+    await run_queue()
     assert again.status_code == 400 and "already in this job" in again.json()["detail"]
 
     listed = await async_client.get(

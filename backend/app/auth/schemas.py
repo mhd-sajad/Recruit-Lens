@@ -38,6 +38,19 @@ class UserCreateRequest(BaseModel):
     role: str = Field(default="recruiter", pattern=r"^(admin|recruiter|reviewer)$")
 
 
+class UserUpdateRequest(BaseModel):
+    """Changes an admin makes to an account."""
+
+    role: str | None = Field(default=None, pattern=r"^(admin|recruiter|reviewer)$")
+    is_active: bool | None = None
+    password: str | None = Field(default=None, min_length=8, max_length=128)
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
 class UserResponse(BaseModel):
     """Authenticated user profile representation."""
 

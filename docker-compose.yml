@@ -1,28 +1,54 @@
+x-environment: &environment
+  DATABASE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:?Run scripts/setup_docker.sh first}@db:5432/recruit_lens
+  ENVIRONMENT: production
+  DEBUG: "false"
+  LOG_LEVEL: INFO
+  CORS_ORIGINS: '["http://localhost:8000","http://localhost:5173"]'
+  JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Run scripts/setup_docker.sh first}
+  LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+  GROQ_API_KEY: ${GROQ_API_KEY:-}
+  # Ollama on the computer that runs Docker
+  OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+  OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
+  # Emails are only sent when a server and a sender address are set
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_SECURITY: ${SMTP_SECURITY:-starttls}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM: ${SMTP_FROM:-}
+  RETENTION_DAYS: ${RETENTION_DAYS:-0}
+  WORKER_IN_APP: "false"
+
 services:
   app:
     build:
       context: .
       dockerfile: Dockerfile
+    image: recruit-lens
     restart: unless-stopped
     ports:
       - "127.0.0.1:8000:8000"
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:?Run scripts/setup_docker.sh first}@db:5432/recruit_lens
-      - ENVIRONMENT=production
-      - DEBUG=false
-      - LOG_LEVEL=INFO
-      - CORS_ORIGINS=["http://localhost:8000","http://localhost:5173"]
-      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?Run scripts/setup_docker.sh first}
-      - LLM_PROVIDER=${LLM_PROVIDER:-ollama}
-      - GROQ_API_KEY=${GROQ_API_KEY:-}
-      # Ollama on the computer that runs Docker
-      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.2:3b}
+    environment: *environment
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
       db:
         condition: service_healthy
+    volumes:
+      - appdata:/app/data
+
+  # Checks resumes. Work waits in the database, so it survives a restart.
+  worker:
+    image: recruit-lens
+    command: ["worker"]
+    restart: unless-stopped
+    environment: *environment
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      disable: true
     volumes:
       - appdata:/app/data
 

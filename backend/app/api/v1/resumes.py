@@ -4,12 +4,11 @@ import hashlib
 import hmac
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import (
     APIRouter,
-    BackgroundTasks,
     Depends,
     File,
     HTTPException,
@@ -21,14 +20,14 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.schemas import ResumeResponse
+from app.api.v1.schemas import ResumeResponse, SkippedFile, UploadResponse
 from app.auth.dependencies import Blind, Editor, get_current_user
 from app.config import settings
 from app.core.privacy import erase_resumes
 from app.core.storage import get_storage_backend
-from app.db.models import AuditLog, BackgroundTask, Job, Resume, User
+from app.db.models import AuditLog, Job, Resume, User
 from app.db.session import get_db
-from app.worker.tasks import process_batch_ingestion
+from app.worker.tasks import queue_screening
 
 router = APIRouter(prefix="/resumes", tags=["Resumes"])
 
@@ -42,14 +41,15 @@ FILE_TYPES = {
 }
 
 
-@router.post("/upload/{job_id}", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/upload/{job_id}", response_model=UploadResponse, status_code=status.HTTP_202_ACCEPTED
+)
 async def upload_resumes(
     job_id: str,
-    background_tasks: BackgroundTasks,
     current_user: Editor,
     db: Annotated[AsyncSession, Depends(get_db)],
     files: list[UploadFile] = File(...),
-) -> dict[str, Any]:
+) -> UploadResponse:
     """Save PDF and Word resumes and queue them for screening. Files that cannot be used are listed."""
     # 1. Verify Job exists and belongs to current user (cross-user returns 404)
     job_res = await db.execute(select(Job).where(Job.id == job_id, Job.user_id == current_user.id))
@@ -68,7 +68,7 @@ async def upload_resumes(
 
     storage = get_storage_backend()
     resumes_created: list[Resume] = []
-    skipped: list[dict[str, str]] = []
+    skipped: list[SkippedFile] = []
     known = set(await db.scalars(select(Resume.file_hash).where(Resume.job_id == job.id)))
     max_bytes = settings.MAX_UPLOAD_FILE_SIZE_MB * 1024 * 1024
 
@@ -76,24 +76,28 @@ async def upload_resumes(
         name = upload_file.filename or "unnamed file"
         extension = Path(name).suffix.lower()
         if extension not in FILE_TYPES:
-            skipped.append({"filename": name, "reason": "Only PDF and Word (.docx) files work"})
+            skipped.append(
+                SkippedFile(filename=name, reason="Only PDF and Word (.docx) files work")
+            )
             continue
 
         content = await upload_file.read(max_bytes + 1)
         if len(content) > max_bytes:
             limit = settings.MAX_UPLOAD_FILE_SIZE_MB
-            skipped.append({"filename": name, "reason": f"Exceeds the maximum size of {limit} MB"})
+            skipped.append(
+                SkippedFile(filename=name, reason=f"Exceeds the maximum size of {limit} MB")
+            )
             continue
 
         media_type, first_bytes = FILE_TYPES[extension]
         if not content.startswith(first_bytes):
             kind = "PDF" if extension == ".pdf" else "Word"
-            skipped.append({"filename": name, "reason": f"Not a valid {kind} document"})
+            skipped.append(SkippedFile(filename=name, reason=f"Not a valid {kind} document"))
             continue
 
         file_hash = hashlib.sha256(content).hexdigest()
         if file_hash in known:
-            skipped.append({"filename": name, "reason": "This file is already in this job"})
+            skipped.append(SkippedFile(filename=name, reason="This file is already in this job"))
             continue
         known.add(file_hash)
         # The name in storage holds no personal details.
@@ -118,21 +122,11 @@ async def upload_resumes(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No resumes were added. "
-            + " ".join(f"{s['filename']}: {s['reason']}." for s in skipped),
+            + " ".join(f"{s.filename}: {s.reason}." for s in skipped),
         )
 
-    # Create background task tracker
-    task = BackgroundTask(
-        user_id=current_user.id,
-        task_type="batch_ingestion",
-        status="pending",
-        progress=0,
-        total=len(resumes_created),
-        payload_json={"job_id": job.id, "resume_count": len(resumes_created)},
-        result_json={},
-    )
-    db.add(task)
     await db.flush()
+    task = await queue_screening(db, job)
 
     audit = AuditLog(
         user_id=current_user.id,
@@ -144,16 +138,7 @@ async def upload_resumes(
     db.add(audit)
     await db.commit()
 
-    # Dispatch asynchronous background worker
-    background_tasks.add_task(process_batch_ingestion, task.id)
-
-    return {
-        "message": f"Successfully queued {len(resumes_created)} resumes for ingestion and scoring",
-        "task_id": task.id,
-        "job_id": job.id,
-        "resume_count": len(resumes_created),
-        "skipped": skipped,
-    }
+    return UploadResponse(task_id=task.id, resume_count=len(resumes_created), skipped=skipped)
 
 
 @router.get("/job/{job_id}", response_model=list[ResumeResponse])

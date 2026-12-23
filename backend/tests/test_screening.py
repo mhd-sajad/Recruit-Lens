@@ -20,7 +20,7 @@ from app.core.pdf_parser import parse_text
 from app.core.retrieval import ResumeSearch
 from app.core.scoring import Screening, add_up, label_for, screen
 from app.core.screening import get_embedder
-from app.db.models import BackgroundTask, EmailRecord, Evaluation, Job, Resume, User
+from app.db.models import BackgroundTask, Evaluation, Job, Resume, User
 from app.db.session import AsyncSessionLocal
 from app.worker.tasks import process_batch_ingestion
 
@@ -242,7 +242,6 @@ async def test_batch_saves_once_and_a_changed_job_updates_the_score_only(clean_d
     assert (task.status, task.progress, task.result_json["failed"]) == ("completed", 2, 1)
     first = await _evaluation(good)
     assert first.tier == "Strong"
-    assert {e.status for e in first.emails} == {"draft"}
     assert first.explanation_type == "template"
 
     async with AsyncSessionLocal() as db:
@@ -264,7 +263,6 @@ async def test_batch_saves_once_and_a_changed_job_updates_the_score_only(clean_d
     assert second.total_score < first.total_score
     assert second.stage == "shortlisted"
     async with AsyncSessionLocal() as db:
-        assert len((await db.scalars(select(EmailRecord))).all()) == 3
         failed = await db.get(Resume, broken)
         assert failed and failed.status == "error"
 
@@ -292,7 +290,7 @@ async def test_what_if_questions_and_ai_text_through_the_api(
 
     # Each citation in the answer opens the exact passage in the saved text.
     detail = (await async_client.get(f"/api/v1/evaluations/{evaluation.id}", headers=auth)).json()
-    places = {c["id"]: (c["char_start"], c["char_end"]) for c in detail["citations"]}
+    places = {c["id"]: (c["start"], c["end"]) for c in detail["passages"]}
     ask = {"evaluation_id": evaluation.id, "question": "Which payment services did they build?"}
     answer = (await post("copilot/query", ask)).json()
     assert answer["found"] and answer["source"] == "template"
@@ -304,7 +302,7 @@ async def test_what_if_questions_and_ai_text_through_the_api(
     assert (await post("copilot/query", {**ask, "evaluation_id": "other"})).status_code == 404
 
     # With AI off the text stays a template. With an outside model the daily limit counts.
-    write = f"evaluations/{evaluation.id}/generate-llm"
+    write = f"evaluations/{evaluation.id}/write"
     assert (await post(write)).json()["source"] == "template"
     monkeypatch.setattr(settings, "LLM_PROVIDER", "groq")
     monkeypatch.setattr(settings, "GROQ_API_KEY", "test-key")

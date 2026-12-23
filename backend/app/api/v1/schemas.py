@@ -5,9 +5,14 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.core.scoring import Kind, RequirementResult, Status
+from app.auth.schemas import EMAIL_PATTERN
+from app.core.jd_requirements import JobRequirements
+from app.core.scoring import Kind, RequirementResult, Screening, Status
+from app.llm.writer import Question, Statement
 
 Skill = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+Weights = dict[str, Annotated[float, Field(ge=0, le=100)]]
 
 
 class RequirementsEdit(BaseModel):
@@ -25,9 +30,9 @@ class JobCreateRequest(BaseModel):
     """Job requisition creation payload."""
 
     title: str = Field(min_length=2, max_length=255)
-    department: str = Field(default="Engineering", max_length=100)
+    department: str = Field(default="", max_length=100)
     raw_text: str = Field(min_length=20)
-    weights: dict[str, float] | None = None
+    weights: Weights | None = None
     requirements: RequirementsEdit | None = None
 
 
@@ -51,12 +56,12 @@ class JobExtractRequirementsResponse(BaseModel):
 class JobUpdateRequest(BaseModel):
     """Job requisition update payload."""
 
-    title: str | None = None
-    department: str | None = None
-    raw_text: str | None = None
-    weights: dict[str, float] | None = None
+    title: str | None = Field(default=None, min_length=2, max_length=255)
+    department: str | None = Field(default=None, max_length=100)
+    raw_text: str | None = Field(default=None, min_length=20)
+    weights: Weights | None = None
     requirements: RequirementsEdit | None = None
-    status: str | None = None
+    status: Literal["active", "closed"] | None = None
 
 
 class JobResponse(BaseModel):
@@ -69,12 +74,28 @@ class JobResponse(BaseModel):
     title: str
     department: str
     raw_text: str
-    requirements_json: dict[str, Any]
-    weights_json: dict[str, Any]
+    requirements_json: JobRequirements
+    weights_json: dict[str, float]
     status: str
     applicants_count: int = 0
+    unreadable_count: int = 0
+    result_counts: dict[str, int] = Field(default_factory=dict)
+    stage_counts: dict[str, int] = Field(default_factory=dict)
+    # Set while resumes are being checked.
+    active_task_id: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class SkippedFile(BaseModel):
+    filename: str
+    reason: str
+
+
+class UploadResponse(BaseModel):
+    task_id: str
+    resume_count: int
+    skipped: list[SkippedFile]
 
 
 class ResumeResponse(BaseModel):
@@ -119,31 +140,62 @@ class EvaluationSummaryResponse(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
 
-class EvaluationDetailResponse(BaseModel):
-    """Comprehensive candidate dossier with scores, breakdown, explanation, questions, drafts."""
-
-    model_config = ConfigDict(from_attributes=True)
+class PassageResponse(BaseModel):
+    """A passage and its place in the saved resume text."""
 
     id: str
-    user_id: str
+    section: str
+    text: str
+    start: int
+    end: int
+
+
+class HistoryEntry(BaseModel):
+    """A stage move, or a note when both stages are the same."""
+
+    from_stage: str
+    to_stage: str
+    notes: str
+    created_at: datetime
+
+
+class EvaluationDetailResponse(BaseModel):
+    """Everything the candidate page shows. `screening` is empty for results from old versions."""
+
+    id: str
     job_id: str
+    job_title: str
     resume_id: str
-    candidate_filename: str
+    candidate_name: str
+    candidate_title: str | None
+    candidate_email: str | None
+    candidate_phone: str | None
     total_score: float
     tier: str
-    confidence: float
     stage: str
-    breakdown: dict[str, Any]
-    explanation: dict[str, Any]
-    explanation_type: str
-    interview_questions: dict[str, Any]
-    evidence_hash: str
-    llm_generated: bool
+    next_stages: list[str]
+    screening: Screening | None
+    summary: list[Statement]
+    summary_source: str
+    questions: list[Question]
+    questions_source: str
+    passages: list[PassageResponse]
+    history: list[HistoryEntry]
+    warnings: list[str]
+    raw_text: str
+    download_url: str | None
     created_at: datetime
     updated_at: datetime
-    warnings: list[str] = Field(default_factory=list)
-    raw_text: str = ""
-    citations: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class NoteRequest(BaseModel):
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+class WriteResponse(BaseModel):
+    """Who wrote the text that is now saved."""
+
+    source: Literal["llm", "template"]
 
 
 class StageTransitionRequest(BaseModel):
@@ -198,13 +250,14 @@ class InterviewFeedbackResponse(BaseModel):
     created_at: datetime
 
 
-class EmailDraftResponse(BaseModel):
-    """Email record representation."""
-
-    model_config = ConfigDict(from_attributes=True)
+class EmailResponse(BaseModel):
+    """An email to a candidate."""
 
     id: str
     evaluation_id: str
+    job_id: str
+    job_title: str
+    candidate_name: str
     email_type: str
     recipient_email: str
     subject: str
@@ -215,21 +268,27 @@ class EmailDraftResponse(BaseModel):
     created_at: datetime
 
 
+class EmailCreateRequest(BaseModel):
+    evaluation_id: str
+    email_type: Literal["interview_invitation", "hold_update", "rejection"]
+
+
 class EmailUpdateRequest(BaseModel):
-    """Recruiter edit to an email draft."""
+    """A changed email has to be approved again."""
 
-    subject: str | None = None
-    body: str | None = None
+    recipient_email: str = Field(pattern=EMAIL_PATTERN, max_length=255)
+    # One line, because a line break would let text become extra mail headers.
+    subject: str = Field(min_length=1, max_length=255, pattern=r"^[^\r\n]+$")
+    body: str = Field(min_length=1, max_length=20000)
 
 
-class EmailSendResponse(BaseModel):
-    """Result of sending an email."""
+class EmailSettingsResponse(BaseModel):
+    """Whether this server can send, and from which address."""
 
-    id: str
-    status: str
-    dry_run: bool
-    sent_at: datetime
-    message: str
+    can_send: bool
+    from_address: str
+    daily_limit: int
+    sent_today: int
 
 
 class WhatIfRequest(BaseModel):
@@ -279,18 +338,6 @@ class BackgroundTaskResponse(BaseModel):
     updated_at: datetime
 
 
-class PipelineAnalyticsResponse(BaseModel):
-    """Aggregated recruiting pipeline and diversity analytics."""
-
-    total_candidates: int
-    stage_counts: dict[str, int]
-    tier_counts: dict[str, int]
-    decided_count: int
-    advanced_count: int
-    agreement_rate_pct: float
-    disclaimer: str
-
-
 class UserSettingsResponse(BaseModel):
     """User UI and privacy preferences."""
 
@@ -327,6 +374,6 @@ class CopilotQueryResponse(BaseModel):
     """Checked statements, and the passages they came from. No passages means not found."""
 
     found: bool
-    statements: list[dict[str, Any]]
+    statements: list[Statement]
     citations: list[CopilotCitation]
     source: Literal["llm", "template"]

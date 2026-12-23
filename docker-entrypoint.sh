@@ -1,8 +1,14 @@
 #!/bin/sh
 set -e
 
-echo "==> Running database migrations with Alembic..."
 cd /app/backend
+
+if [ "$1" = "worker" ]; then
+  echo "==> Starting the worker that checks resumes..."
+  exec python -m app.worker
+fi
+
+echo "==> Running database migrations with Alembic..."
 alembic upgrade head
 
 echo "==> Starting Recruit Lens production server on port ${PORT:-8000}..."

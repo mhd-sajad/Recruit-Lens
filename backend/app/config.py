@@ -83,10 +83,24 @@ class Settings(BaseSettings):
         default="", description="Optional Supabase Postgres connection string"
     )
 
+    # Your own mail server. Sending is off until a server and a sender address are set.
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = Field(default=587, ge=1, le=65535)
+    SMTP_SECURITY: Literal["starttls", "ssl", "none"] = "starttls"
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM: str = ""
+
+    # Resumes are checked by a worker. It runs inside the app unless it is started on its own
+    # with: python -m app.worker
+    WORKER_IN_APP: bool = True
+
+    # Candidates are erased this many days after upload. 0 keeps them until someone deletes them.
+    RETENTION_DAYS: int = Field(default=0, ge=0, le=3650)
+
     # Security & Policies
     LOGIN_MAX_FAILED_ATTEMPTS: int = 5
     LOGIN_LOCKOUT_MINUTES: int = 15
-    EMAIL_DRY_RUN: bool = True
     DAILY_EMAIL_CAP: int = Field(default=50, ge=1, le=1000)
     DAILY_TOKEN_BUDGET: int = Field(default=50000, ge=1000, le=1000000)
 
@@ -127,6 +141,10 @@ class Settings(BaseSettings):
                 pass
             self.JWT_SECRET_KEY = path.read_text().strip()
         return self
+
+    @property
+    def can_send_email(self) -> bool:
+        return bool(self.SMTP_HOST and self.SMTP_FROM)
 
     @property
     def data_dir(self) -> Path:

@@ -1,19 +1,15 @@
-"""Background task status, Server-Sent Events (SSE) progress streaming, and cancellation."""
+"""Progress of background work, and stopping it."""
 
-import asyncio
-import json
-from collections.abc import AsyncGenerator
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.schemas import BackgroundTaskResponse
 from app.auth.dependencies import get_current_user
 from app.db.models import AuditLog, BackgroundTask, User
-from app.db.session import AsyncSessionLocal, get_db
+from app.db.session import get_db
 
 router = APIRouter(prefix="/tasks", tags=["Background Tasks"])
 
@@ -37,50 +33,6 @@ async def get_task_status(
             detail=f"Background task '{task_id}' not found",
         )
     return BackgroundTaskResponse.model_validate(task)
-
-
-@router.get("/{task_id}/events")
-async def stream_task_events(
-    task_id: str,
-    current_user: Annotated[User, Depends(get_current_user)],
-) -> StreamingResponse:
-    """Stream real-time task progress events via Server-Sent Events (SSE)."""
-
-    async def event_generator() -> AsyncGenerator[str]:
-        last_progress = -1
-        while True:
-            async with AsyncSessionLocal() as db:
-                res = await db.execute(
-                    select(BackgroundTask).where(
-                        BackgroundTask.id == task_id, BackgroundTask.user_id == current_user.id
-                    )
-                )
-                task = res.scalar_one_or_none()
-                if task is None:
-                    yield f"event: error\ndata: {json.dumps({'error': 'Task not found'})}\n\n"
-                    break
-
-                if task.progress != last_progress or task.status in (
-                    "completed",
-                    "failed",
-                    "cancelled",
-                ):
-                    last_progress = task.progress
-                    payload = {
-                        "task_id": task.id,
-                        "status": task.status,
-                        "progress": task.progress,
-                        "total": task.total,
-                        "error": task.error_message,
-                    }
-                    yield f"event: progress\ndata: {json.dumps(payload)}\n\n"
-
-                if task.status in ("completed", "failed", "cancelled"):
-                    break
-
-            await asyncio.sleep(0.5)
-
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
 @router.post("/{task_id}/cancel", response_model=BackgroundTaskResponse)

@@ -14,7 +14,6 @@ import hashlib
 import hmac
 import io
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -178,22 +177,24 @@ async def test_isolation_per_endpoint_returns_404_not_403() -> None:
         assert res.status_code == 200
         assert res.json() == []  # user_b has no feedback for this eval
 
-        res = await client.get(f"/api/v1/evaluations/{eval_id}/emails", headers=auth_b)
-        assert res.status_code == 200
+        res = await client.get("/api/v1/emails/", headers=auth_b)
         assert res.json() == []
-
-        res = await client.post(f"/api/v1/evaluations/emails/{email_id}/approve", headers=auth_b)
-        assert res.status_code == 404
-
-        res = await client.post(f"/api/v1/evaluations/emails/{email_id}/send", headers=auth_b)
-        assert res.status_code == 404
-
-        res = await client.put(
-            f"/api/v1/evaluations/emails/{email_id}",
-            headers=auth_b,
-            json={"subject": "Tampered"},
-        )
-        assert res.status_code == 404
+        for method, path, body in (
+            ("POST", f"emails/{email_id}/approve", None),
+            ("POST", f"emails/{email_id}/send", None),
+            ("DELETE", f"emails/{email_id}", None),
+            (
+                "PUT",
+                f"emails/{email_id}",
+                {"recipient_email": "a@b.c", "subject": "x", "body": "x"},
+            ),
+            ("POST", "emails/", {"evaluation_id": eval_id, "email_type": "rejection"}),
+            ("POST", f"evaluations/{eval_id}/notes", {"text": "x"}),
+            ("POST", f"evaluations/{eval_id}/write", None),
+            ("POST", f"jobs/{job_id}/screen", None),
+        ):
+            res = await client.request(method, f"/api/v1/{path}", headers=auth_b, json=body)
+            assert res.status_code == 404, path
 
         res = await client.post(
             f"/api/v1/evaluations/{eval_id}/what-if",
@@ -203,9 +204,6 @@ async def test_isolation_per_endpoint_returns_404_not_403() -> None:
         assert res.status_code == 404
 
         res = await client.delete(f"/api/v1/evaluations/{eval_id}", headers=auth_b)
-        assert res.status_code == 404
-
-        res = await client.delete(f"/api/v1/evaluations/{eval_id}/hard-delete", headers=auth_b)
         assert res.status_code == 404
 
         res = await client.get(f"/api/v1/evaluations/{eval_id}/export", headers=auth_b)
@@ -362,140 +360,6 @@ async def test_illegal_and_legal_state_transitions_including_post_interview() ->
 
 
 @pytest.mark.asyncio
-async def test_email_workflow_gates_cap_and_audit() -> None:
-    """Verify email draft approval gate, daily cap enforcement, dry-run default, and audit logging."""
-    await init_db()
-
-    user = await create_test_user("email_flow_user@recruitlens.local")
-    token = create_access_token({"sub": user.id, "role": user.role})
-    auth = {"Authorization": f"Bearer {token}"}
-
-    async with AsyncSessionLocal() as db:
-        job = Job(user_id=user.id, title="Frontend Dev", raw_text="React", status="active")
-        db.add(job)
-        await db.flush()
-
-        resume = Resume(
-            user_id=user.id,
-            job_id=job.id,
-            filename="cand.pdf",
-            storage_path="path/cand.pdf",
-            file_hash="hash_email",
-            status="scored",
-        )
-        db.add(resume)
-        await db.flush()
-
-        ev = Evaluation(
-            user_id=user.id,
-            job_id=job.id,
-            resume_id=resume.id,
-            total_score=0.82,
-            tier="Partial",
-            confidence=0.9,
-            stage="screened",
-            evidence_hash="ev_email",
-        )
-        db.add(ev)
-        await db.flush()
-
-        email = EmailRecord(
-            user_id=user.id,
-            evaluation_id=ev.id,
-            email_type="rejection",
-            recipient_email="candidate@example.com",
-            subject="Application Update",
-            body="Thank you for applying.",
-            status="draft",
-        )
-        db.add(email)
-        await db.commit()
-        email_id = email.id
-
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        # 1. Gate: sending unapproved email must be blocked (400)
-        res = await client.post(f"/api/v1/evaluations/emails/{email_id}/send", headers=auth)
-        assert res.status_code == 400
-        assert "must be approved" in res.json()["detail"].lower()
-
-        # 2. Update email draft
-        res_up = await client.put(
-            f"/api/v1/evaluations/emails/{email_id}",
-            headers=auth,
-            json={"subject": "Updated Application Update", "body": "Custom body text."},
-        )
-        assert res_up.status_code == 200
-        assert res_up.json()["subject"] == "Updated Application Update"
-
-        # 3. Approve draft
-        res_app = await client.post(f"/api/v1/evaluations/emails/{email_id}/approve", headers=auth)
-        assert res_app.status_code == 200
-        assert res_app.json()["status"] == "approved"
-
-        # Double approval on already approved draft must return 400
-        res_app2 = await client.post(f"/api/v1/evaluations/emails/{email_id}/approve", headers=auth)
-        assert res_app2.status_code == 400
-
-        # 4. Send approved draft (dry_run default is True)
-        res_send = await client.post(f"/api/v1/evaluations/emails/{email_id}/send", headers=auth)
-        assert res_send.status_code == 200
-        data = res_send.json()
-        assert data["status"] == "sent"
-        assert data["dry_run"] is True
-
-        # 5. Verify audit log entry exists for the send
-        async with AsyncSessionLocal() as db:
-            from sqlalchemy import select
-
-            log_res = await db.execute(
-                select(AuditLog).where(
-                    AuditLog.user_id == user.id,
-                    AuditLog.action == "send_email",
-                    AuditLog.target_id == email_id,
-                )
-            )
-            audit = log_res.scalar_one_or_none()
-            assert audit is not None
-            assert audit.details_json["dry_run"] is True
-
-        # 6. Daily cap enforcement: Seed sent emails up to DAILY_EMAIL_CAP
-        async with AsyncSessionLocal() as db:
-            # Create a new approved email
-            email_capped = EmailRecord(
-                user_id=user.id,
-                evaluation_id=ev.id,
-                email_type="interview_invite",
-                recipient_email="another@example.com",
-                subject="Invite",
-                body="Invite body",
-                status="approved",
-            )
-            db.add(email_capped)
-
-            # Seed sent emails today to reach cap
-            now = datetime.now(UTC)
-            for i in range(settings.DAILY_EMAIL_CAP):
-                seed_email = EmailRecord(
-                    user_id=user.id,
-                    evaluation_id=ev.id,
-                    email_type="interview_invite",
-                    recipient_email=f"seed_{i}@example.com",
-                    subject=f"Seed {i}",
-                    body="Body",
-                    status="sent",
-                    sent_at=now,
-                )
-                db.add(seed_email)
-            await db.commit()
-            capped_id = email_capped.id
-
-        # Attempt to send should now return 429
-        res_capped = await client.post(f"/api/v1/evaluations/emails/{capped_id}/send", headers=auth)
-        assert res_capped.status_code == 429
-        assert "daily email cap reached" in res_capped.json()["detail"].lower()
-
-
-@pytest.mark.asyncio
 async def test_csv_export_neutralizes_formula_injection() -> None:
     """Verify CSV export sanitizes formulas starting with =, +, -, @, tab, or carriage return."""
     await init_db()
@@ -559,68 +423,6 @@ async def test_csv_export_neutralizes_formula_injection() -> None:
         assert "'\tTAB_COMMAND" in csv_text
         assert "'=DANGER_TIER" in csv_text
         assert "'+STAGE_VAL" in csv_text
-
-
-@pytest.mark.asyncio
-async def test_hard_delete_removes_files_and_database_rows(tmp_path: Path) -> None:
-    """Verify GDPR hard delete purges the evaluation, audit-logs the purge, and deletes files from storage."""
-    await init_db()
-
-    user = await create_test_user("gdpr_user@recruitlens.local")
-    token = create_access_token({"sub": user.id, "role": user.role})
-    auth = {"Authorization": f"Bearer {token}"}
-
-    storage = get_storage_backend()
-    file_key = "gdpr_job/candidate_gdpr.pdf"
-    await storage.save_file(file_key, b"%PDF-1.4 GDPR content to delete")
-
-    async with AsyncSessionLocal() as db:
-        job = Job(user_id=user.id, title="Security Engineer", raw_text="Security", status="active")
-        db.add(job)
-        await db.flush()
-
-        resume = Resume(
-            user_id=user.id,
-            job_id=job.id,
-            filename="candidate_gdpr.pdf",
-            storage_path=file_key,
-            file_hash="hash_gdpr",
-            status="scored",
-        )
-        db.add(resume)
-        await db.flush()
-
-        ev = Evaluation(
-            user_id=user.id,
-            job_id=job.id,
-            resume_id=resume.id,
-            total_score=0.88,
-            tier="Strong",
-            confidence=0.95,
-            stage="screened",
-            evidence_hash="ev_gdpr",
-        )
-        db.add(ev)
-        await db.commit()
-        eval_id = ev.id
-
-    # Confirm file exists before deletion
-    file_content = await storage.get_file(file_key)
-    assert file_content is not None
-
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        # Trigger hard delete
-        res = await client.delete(f"/api/v1/evaluations/{eval_id}/hard-delete", headers=auth)
-        assert res.status_code == 200
-        assert res.json()["status"] == "purged"
-
-        # Verify database row is gone
-        res_check = await client.get(f"/api/v1/evaluations/{eval_id}", headers=auth)
-        assert res_check.status_code == 404
-
-        # Verify storage file is gone
-        with pytest.raises(FileNotFoundError):
-            await storage.get_file(file_key)
 
 
 @pytest.mark.asyncio
@@ -885,11 +687,11 @@ async def test_jobs_full_crud_and_filtering() -> None:
         res_u = await client.put(
             f"/api/v1/jobs/{job_id}",
             headers=auth,
-            json={"title": "Principal Systems Lead", "status": "paused"},
+            json={"title": "Principal Systems Lead", "status": "closed"},
         )
         assert res_u.status_code == 200
         assert res_u.json()["title"] == "Principal Systems Lead"
-        assert res_u.json()["status"] == "paused"
+        assert res_u.json()["status"] == "closed"
 
         # Delete job
         res_d = await client.delete(f"/api/v1/jobs/{job_id}", headers=auth)
@@ -1108,12 +910,7 @@ async def test_evaluations_detail_emails_and_transitions_coverage() -> None:
         res_det = await client.get(f"/api/v1/evaluations/{eval_id}", headers=auth)
         assert res_det.status_code == 200
         assert res_det.json()["id"] == eval_id
-        assert res_det.json()["confidence"] == 0.88
-
-        # 2. List candidate emails
-        res_emails = await client.get(f"/api/v1/evaluations/{eval_id}/emails", headers=auth)
-        assert res_emails.status_code == 200
-        assert len(res_emails.json()) == 1
+        assert res_det.json()["screening"] is None  # saved by an older version
 
         # 3. Transitions: screened -> held -> shortlisted -> rejected -> screened (reopen)
         # screened -> held
@@ -1128,11 +925,23 @@ async def test_evaluations_detail_emails_and_transitions_coverage() -> None:
         )
         assert res.status_code == 200
 
-        # shortlisted -> rejected
-        res = await client.post(
-            f"/api/v1/evaluations/{eval_id}/stage", headers=auth, json={"to_stage": "rejected"}
+        # shortlisted -> rejected needs a reason
+        for notes, expected in (("  ", 400), ("No test automation", 200)):
+            res = await client.post(
+                f"/api/v1/evaluations/{eval_id}/stage",
+                headers=auth,
+                json={"to_stage": "rejected", "notes": notes},
+            )
+            assert res.status_code == expected
+        await client.post(
+            f"/api/v1/evaluations/{eval_id}/notes", headers=auth, json={"text": "Call back in May"}
         )
-        assert res.status_code == 200
+        history = (await client.get(f"/api/v1/evaluations/{eval_id}", headers=auth)).json()
+        assert [h["notes"] for h in history["history"][:2]] == [
+            "Call back in May",
+            "No test automation",
+        ]
+        assert history["next_stages"] == ["screened"]
 
         # rejected -> screened (reopening)
         res = await client.post(
@@ -1525,16 +1334,6 @@ async def test_tasks_router_status_stream_and_cancel() -> None:
         assert res_can_ok.status_code == 200
         assert res_can_ok.json()["status"] == "cancelled"
 
-        # 5. SSE events stream on completed task (terminates immediately)
-        res_sse = await client.get(f"/api/v1/tasks/{completed_task.id}/events", headers=auth)
-        assert res_sse.status_code == 200
-        assert "event: progress" in res_sse.text
-
-        # SSE stream on non-existent task (returns error event and terminates)
-        res_sse_missing = await client.get("/api/v1/tasks/nonexistent_id/events", headers=auth)
-        assert res_sse_missing.status_code == 200
-        assert "event: error" in res_sse_missing.text
-
 
 @pytest.mark.asyncio
 async def test_evaluations_router_queries_drafts_and_pdf() -> None:
@@ -1626,8 +1425,6 @@ async def test_evaluations_router_queries_drafts_and_pdf() -> None:
         await db.refresh(sent_email)
         job_id = job.id
         eval_id = evaluation.id
-        draft_id = draft.id
-        sent_id = sent_email.id
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # 1. List evaluations with tier & stage query filters
@@ -1667,43 +1464,6 @@ async def test_evaluations_router_queries_drafts_and_pdf() -> None:
         assert res_feed_none.status_code == 200
         assert res_feed_none.json() == []
 
-        # 4. List email drafts
-        res_emails = await client.get(f"/api/v1/evaluations/{eval_id}/emails", headers=auth)
-        assert res_emails.status_code == 200
-        assert len(res_emails.json()) >= 2
-
-        # List email drafts for non-existent evaluation -> 200 with empty list
-        res_emails_none = await client.get(
-            "/api/v1/evaluations/nonexistent_eval_id/emails", headers=auth
-        )
-        assert res_emails_none.status_code == 200
-        assert res_emails_none.json() == []
-
-        # 5. Update email draft
-        res_upd_draft = await client.put(
-            f"/api/v1/evaluations/emails/{draft_id}",
-            headers=auth,
-            json={"subject": "Updated Subject Title", "body": "Updated body text for candidate."},
-        )
-        assert res_upd_draft.status_code == 200
-        assert res_upd_draft.json()["subject"] == "Updated Subject Title"
-
-        # Update non-existent draft -> 404
-        res_upd_404 = await client.put(
-            "/api/v1/evaluations/emails/nonexistent_draft_id",
-            headers=auth,
-            json={"subject": "Ghost Subject"},
-        )
-        assert res_upd_404.status_code == 404
-
-        # Update already sent email draft -> 400
-        res_upd_sent = await client.put(
-            f"/api/v1/evaluations/emails/{sent_id}",
-            headers=auth,
-            json={"subject": "Cannot Edit Sent"},
-        )
-        assert res_upd_sent.status_code == 400
-
         # 6. Export Shortlist PDF
         res_pdf = await client.get(f"/api/v1/evaluations/job/{job_id}/export/pdf", headers=auth)
         assert res_pdf.status_code == 200
@@ -1726,61 +1486,15 @@ async def test_evaluations_router_queries_drafts_and_pdf() -> None:
 
 
 @pytest.mark.asyncio
-async def test_pipeline_analytics_and_settings_endpoints() -> None:
-    """Verify GET /api/v1/evaluations/reports/analytics and /api/v1/auth/settings."""
+async def test_settings_endpoints() -> None:
+    """Verify /api/v1/auth/settings."""
     await init_db()
 
     user = await create_test_user("analytics_user@recruitlens.local")
     token = create_access_token({"sub": user.id, "role": user.role})
     auth = {"Authorization": f"Bearer {token}"}
 
-    async with AsyncSessionLocal() as db:
-        job = Job(user_id=user.id, title="Analytics Test Job", raw_text="Python", status="active")
-        db.add(job)
-        await db.flush()
-
-        resume = Resume(
-            user_id=user.id,
-            job_id=job.id,
-            filename="cand_analytics.pdf",
-            storage_path="path/cand_analytics.pdf",
-            file_hash="hash_analytics_cand",
-            status="scored",
-        )
-        db.add(resume)
-        await db.flush()
-
-        evaluation = Evaluation(
-            user_id=user.id,
-            job_id=job.id,
-            resume_id=resume.id,
-            total_score=0.88,
-            tier="Strong",
-            confidence=0.95,
-            stage="screened",
-            evidence_hash="hash_analytics_ev",
-        )
-        db.add(evaluation)
-        await db.commit()
-        job_id = job.id
-
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        # 1. Pipeline analytics without filter
-        res_analytics = await client.get("/api/v1/evaluations/reports/analytics", headers=auth)
-        assert res_analytics.status_code == 200
-        an_data = res_analytics.json()
-        assert an_data["total_candidates"] >= 1
-        assert "stage_counts" in an_data
-        assert "tier_counts" in an_data
-        assert an_data["tier_counts"]["Strong"] >= 1
-
-        # 2. Pipeline analytics with job_id filter
-        res_job_analytics = await client.get(
-            f"/api/v1/evaluations/reports/analytics?job_id={job_id}", headers=auth
-        )
-        assert res_job_analytics.status_code == 200
-        assert res_job_analytics.json()["total_candidates"] == 1
-
         # 3. GET /api/v1/auth/settings
         res_settings = await client.get("/api/v1/auth/settings", headers=auth)
         assert res_settings.status_code == 200
