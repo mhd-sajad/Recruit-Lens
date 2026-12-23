@@ -1,5 +1,7 @@
 """Tests for experience, seniority, and work history extractor."""
 
+import pytest
+
 from app.core.experience_extractor import (
     extract_seniority_level,
     extract_structured_experiences,
@@ -74,3 +76,12 @@ def test_extract_structured_experiences() -> None:
     assert "Lyft" in str(e2.company)
     assert e2.is_current is False
     assert len(e2.bullets) >= 2
+
+
+@pytest.mark.parametrize("title", ["Salesman", "Saleswoman", "Salesperson", "Waiter", "Waitress"])
+def test_a_job_counts_the_same_for_men_and_women(title: str) -> None:
+    """The fairness check found that a saleswoman lost a job that a salesman kept."""
+    jobs = extract_structured_experiences(f"Senior {title} 05/2013 to 01/2015\nServed 40 clients.")
+    assert [(j.title, j.start_date, j.end_date) for j in jobs] == [
+        (f"Senior {title}", "05/2013", "01/2015")
+    ]

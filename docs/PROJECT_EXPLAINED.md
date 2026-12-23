@@ -2,122 +2,58 @@
 
 ## Section 1: The Big Picture
 
-### What Recruit Lens Is
-Recruit Lens is an explainable, evidence-grounded candidate evaluation and recruiter platform. It assists hiring teams by ingesting a job description (JD) and a batch of resumes, extracting requirements and candidate qualifications, performing isolated hybrid retrieval of evidence, computing mathematically transparent fit scores, and producing plain-language rationale, tailored interview questions, and email drafts—all strictly grounded in cited resume excerpts.
+**What it is.** Recruit Lens checks resumes against a job. For each requirement it says met, partly met, not found
+or unclear, and shows the sentence in the resume that proves it. A person decides.
 
-### Objective & Who It Helps
-- **Objective:** Give recruiters a reliable, fair, and fast screening copilot that eliminates manual resume skimming fatigue while preventing black-box automation errors.
-- **Who It Helps:** Recruiters, hiring managers, and HR specialists who need to screen tens or hundreds of candidates with high consistency, verifiable reasoning, and zero per-resume subscription costs.
+**Why it exists.** Reading a hundred resumes by hand is slow, and tired readers are not consistent. Keyword filters
+miss people who use other words. Tools that let a language model give a score cannot say why, and can invent things.
 
-### Why It Differs from ATS Keyword Filters and Cloud Black-Box Screeners
-1. **Vs. Traditional ATS Keyword Filters:**
-   - Standard ATS filters perform rigid string matching. They fail when candidates use synonyms (e.g., "NodeJS" vs. "Node.js", "ML" vs. "Machine Learning") or describe accomplishments conceptually.
-   - Recruit Lens utilizes hybrid keyword (BM25) and semantic retrieval backed by a standardized skills taxonomy (ESCO), capturing both exact specialized terminology and conceptual equivalents.
-2. **Vs. Cloud Black-Box AI Screeners:**
-   - Commercial AI screeners send sensitive personal resumes to proprietary cloud APIs, returning opaque numbers with unverified summaries and hallucinated claims.
-   - Recruit Lens separates scoring from text generation: scoring is calculated through deterministic features and explainable models (never an ungrounded LLM score). Every generated explanation, interview question, and draft must explicitly cite retrieved evidence chunks and pass an automated critique check.
-3. **Full HR Workflow:**
-   - Rather than just producing a score spreadsheet, Recruit Lens supports the end-to-end recruiter decision journey (shortlist, interview, hold, reject, hire, scorecard recording, audit logs) while ensuring no email or decision is ever dispatched without an explicit human click.
-4. **Free to Self-Host:**
-   - Built to run efficiently within free-tier resource boundaries (under 400 MB RSS for the backend engine) without mandatory credit-card dependencies or paid SaaS subscriptions.
+**How it works.**
+1. You paste a job description. Fixed rules read the skills, years and education, and you correct the list.
+2. You add PDF or Word resumes. The text is cut into passages, each with its exact place in the resume.
+3. For each requirement the app looks for the skill by name and by known other names, then searches that one resume by
+   words (BM25) and by meaning (a small model on your processor).
+4. The answers are added up with fixed points. No language model is involved.
+5. When you ask for it, a language model on your computer writes a summary, questions or an answer from the passages
+   found. Each sentence is compared with its passage, and dropped if it does not match.
+6. You compare, interview, move people through the pipeline and write emails. Emails wait for your approval.
+
+**How it helps.** Everyone is checked against the same list, every result can be explained to the candidate, and the
+resumes stay on your computer.
+
+**Alternatives rejected.** A language model that scores (slow, changes between runs, cannot be explained). A trained
+score model (there are no human labels to learn from). A cloud service (cost, and personal data leaves the building).
 
 ---
 
 ## Section 2: The Toolbox
 
-### FastAPI (Backend Framework)
-- **What it is:** A modern, high-performance web framework for building Python APIs based on standard type hints.
-- **Why chosen:** High throughput, native async support, automatic OpenAPI documentation, and minimal memory overhead.
-- **How it helps here:** Serves as the robust engine routing parsing, retrieval, scoring, and orchestrator tasks with structured logging and standardized error handling.
-- **Alternatives considered:** Django (rejected: too heavyweight, excessive ORM overhead for lightweight ephemeral containers); Flask (rejected: lacks native async and modern type-driven schema validation).
-
-### Pydantic & Pydantic-Settings (Configuration & Validation)
-- **What it is:** Data validation and settings management library using Python type annotations.
-- **Why chosen:** Enforces strict environment variable typing, validates configuration on startup, and fails fast on invalid configs.
-- **How it helps here:** Completely eliminates hardcoded paths and config bugs across development, CI, and local deployment.
-- **Alternatives considered:** Raw `os.environ` or `python-decouple` (rejected: lacks automatic type coercion, regex validation, and structured error diagnostics).
-
-### Vite + React + TypeScript (Frontend)
-- **What it is:** Fast next-generation frontend tooling pairing React with strict TypeScript compilation.
-- **Why chosen:** Sub-second HMR, lightweight production bundles, strict type safety, and rich component ecosystem.
-- **How it helps here:** Delivers the 17-screen interactive recruiter journey with keyboard accessibility, responsive state management, and clear loading/empty/error states.
-- **Styling Architecture & Correction:** While Batch 0 initialized a basic vanilla CSS shell, this was an unmeasured baseline. Batch 5 will migrate the shell to **Tailwind CSS + shadcn/ui** because the full 17-screen recruiter workflow requires highly accessible data tables (filtering, sorting, pagination), modal dialogs, candidate drag-and-drop boards, and metric charts. Custom CSS is unsuited for maintaining these complex accessible components reliably.
-- **Alternatives considered:** Streamlit (rejected: difficult to build customized, keyboard-accessible multi-step recruiter workflows and audit controls); Next.js (rejected: unnecessary SSR complexity and higher hosting overhead for a client-driven dashboard).
-
-### uv (Python Package & Environment Manager)
-- **What it is:** An extremely fast Python package manager and resolver written in Rust.
-- **Why chosen:** Installs dependencies in milliseconds, deterministically locks environments with `uv.lock`, and manages Python versions without system-level conflicts.
-- **How it helps here:** Guarantees identical, reproducible builds across local development and GitHub Actions CI.
-- **Alternatives considered:** Poetry or Pipenv (rejected: significantly slower dependency resolution and higher disk footprint); raw pip + requirements.txt (rejected: non-deterministic transitive dependency resolution without locks).
-
-### Pytest & Vitest (Testing Frameworks)
-- **What it is:** Standard test runners for Python and TypeScript ecosystems.
-- **Why chosen:** Fast test execution, rich assertion syntax, built-in coverage reporting, and seamless CI integration.
-- **How it helps here:** Enforces the mandatory 80%+ coverage bar on core backend logic and validates frontend UI state handling.
-- **Alternatives considered:** Unittest / Jest (rejected: slower execution speed and more complex ESM setup).
-
-### Ruff & ESLint (Linters & Formatters)
-- **What it is:** Blazing-fast linters enforcing style, safety, and modern idioms in Python and TypeScript.
-- **Why chosen:** Ruff executes in milliseconds; ESLint provides comprehensive TypeScript static analysis.
-- **How it helps here:** Maintains clean, strictly typed code and prevents bugs before tests even run.
-- **Alternatives considered:** Flake8 + Black + Isort (rejected: slower multi-tool coordination compared to unified Ruff).
-
-### Gitleaks (Security Secret Scanner)
-- **What it is:** A dedicated SAST tool for detecting hardcoded secrets, API tokens, and private keys.
-- **Why chosen:** Native GitHub Actions and pre-commit support, high accuracy, and zero secret tolerance.
-- **How it helps here:** Enforces the stop-the-line security rule by preventing accidental leaks of keys or credentials.
-- **Alternatives considered:** TruffleHog (rejected: heavier container requirements on lightweight CI runners).
-
-### ONNX Runtime & Tokenizers (Quantized CPU Inference)
-- **What it is:** High-performance inference engine running quantized Transformer neural networks directly on CPU without PyTorch.
-- **Why chosen:** Keeps process RSS memory under 150 MB (MiniLM-L6 measured at 132.3 MB RSS, +51.7 MB delta) compared to PyTorch which consumes 750-980 MB, easily exceeding Render/free-tier memory ceilings.
-- **How it helps here:** Generates L2-normalized 384-dimensional dense vectors for semantic candidate chunk retrieval in ~74 ms per chunk.
-- **Alternatives considered:** PyTorch + `sentence-transformers` (rejected: pulls heavy torch wheels, bloated Docker images, and exceeds RAM limits); cloud embedding APIs (rejected: costs money and violates self-hosted privacy constraints).
-
-### bm25s (In-Memory Lexical Search)
-- **What it is:** Ultra-fast, pure-Python/NumPy implementation of the BM25 lexical ranking algorithm.
-- **Why chosen:** Sub-millisecond in-memory indexing and querying per candidate, zero SQLite lock contention, and zero native binary baggage.
-- **How it helps here:** Serves as the primary retrieval signal, achieving 100% Hit@5 and 0.8456 MRR on the locked evaluation set.
-- **Alternatives considered:** Full-text database engines like SQLite FTS5 or Elasticsearch (rejected: SQLite FTS lacks isolated ephemeral scoring flexibility; Elasticsearch requires gigabytes of Java RAM).
+| Tool | What it does here | Rejected |
+| --- | --- | --- |
+| FastAPI, Pydantic | The API, and strict checks of everything that comes in | Django (more than this needs), Flask (no types) |
+| SQLAlchemy, Alembic | Database access and upgrades. SQLite for one person, PostgreSQL in Docker | Hand-written SQL |
+| ONNX Runtime with MiniLM | Turns text into vectors on the processor | PyTorch (much larger), paid services |
+| bm25s | Keyword search inside one resume, in memory | Elasticsearch, Chroma (a server and a second copy of personal data for about 14 passages) |
+| Ollama, Groq | Optional writing. Ollama is local and the default | A paid model |
+| React, TypeScript, Vite | The pages | Streamlit (too limited), Next.js (its server is not needed) |
+| TanStack Query | Loads, refreshes and shares server data between pages | Writing that by hand, as before |
+| Tailwind CSS | Styling with a few named colours | A component library (more code than the app needs) |
+| uv, npm | Locked installs | pip without a lock file |
+| pytest, Vitest, Playwright, axe | Tests of the server, the logic, and the real pages with their accessibility | Testing by hand only |
+| Ruff, mypy, ESLint, Gitleaks | Style, types and secrets, before each commit and in CI | Separate older tools |
 
 ---
 
 ## Section 3: The Plan
 
-### Phase 1: Foundation & Scaffold (Current)
-- Scaffolding monorepo: `backend/`, `frontend/`, `scripts/`, `docs/`.
-- Strict environment validation via `pydantic-settings`.
-- Pre-commit hooks and GitHub Actions CI (lint, typecheck, test, gitleaks).
-- Core documentation: `README.md`, `docs/SPEC.md`, `docs/PROJECT_EXPLAINED.md`.
-
-### Phase 2: Resume & JD Parsing and Validation
-- PDF/DOCX text extraction with parse confidence heuristics.
-- Structured JD requirement extraction (must-haves, nice-to-haves, experience, education).
-- Candidate isolation and chunking pipeline.
-
-### Phase 3: Hybrid Retrieval & Skills Matching
-- Local vector indexing with ONNX embeddings (`all-MiniLM-L6-v2`) and BM25 keyword index.
-- Two-stage skill matcher against the canonical ESCO taxonomy.
-- Per-candidate retrieval isolation.
-
-### Phase 4: Explainable Scoring Engine
-- Deterministic feature extraction (skills overlap, experience delta, education match).
-- XGBoost scoring model with SHAP feature contribution breakdown.
-- Tier assignment rules (disqualifying missing must-haves from Strong Fit; abstaining on low parse confidence).
-
-### Phase 5: Evidence-Grounded Agent Generation & Self-RAG Critique
-- Orchestrated agent pipeline: Explainer, Interview Questions, Email Drafts.
-- Self-RAG Critique agent checking every generated claim against cited evidence chunks.
-- Blind mode data scrubbing.
-
-### Phase 6: Recruiter Workflow & 17-Screen Frontend
-- Full candidate pipeline board, comparison panel, and what-if scoring analysis.
-- Decision recording, audit logging, and human-in-the-loop email dispatch.
-- Reporting, CSV/PDF export, and system vs. HR agreement metrics.
+The work of December 2026 followed checkpoints 0 to 11. Each one is described in Section 4b with its reasons and limits.
 
 ---
 
-## Section 4: What We've Built So Far (Build Log)
+## Section 4: Build Log until v1.0.9 (history)
+
+> This is the old log, kept as history. It describes parts that no longer exist, such as the XGBoost model, the agents
+> and the MCP server, and numbers that were measured on them. For the app as it is now, read Sections 1, 2 and 4b.
 
 ### Component: Frozen Product Specification (`docs/SPEC.md`)
 - **What it is:** The complete, authoritative reference specification defining Recruit Lens capabilities, pipeline stages, agent roles, tiers, rules, recruiter journey screens, and data entities.
@@ -1106,42 +1042,75 @@ older entry above, this log is right.
 * **Known limits**: The small local model needs 15 to 100 seconds per request on a normal processor. The checks compare words and meaning, so a cleverly twisted sentence could still pass. That is why the passage is always shown next to it.
 * **Alternatives rejected**: A second model that judges the first. It doubles the wait, and its verdict cannot be tested.
 
+### Checkpoint 7: Real data on every screen
+* **What it is**: All pages were rewritten to show what the server saved, and nothing else.
+* **Why it exists**: Several screens showed invented examples, a hash chain that did not exist, or numbers worked out a second time in the browser. A stage move was lost on reload.
+* **How it works**: `lib/router.tsx` maps an address to a page, `lib/api.ts` is the only place that calls the server, and TanStack Query keeps one shared copy of the data and refreshes it after a change. The types are generated from the server, so a renamed field stops the build. While resumes are checked, the page asks for news every 1.5 seconds. A stage can only move where the server allows, and a rejection needs a reason.
+* **How it helps**: What you see is what is saved, on every page and after every reload.
+* **Known limits**: Two people using the same account see each other's changes only when a page loads its data again.
+* **Alternatives rejected**: Repairing the old `App.tsx`. Its state was spread over one file of about 600 lines, and the sample data was mixed in with the real data. A live connection to the server: more to run, for a wait of a few seconds.
+
+### Checkpoint 7b: Candidate, compare and interview pages
+* **What it is**: A page per candidate with checklist, questions, what-if, the resume text, and notes; a page that puts two or three people side by side; and an interview page with a place for each answer. Admins manage accounts in Settings.
+* **How it works**: Pressing a quote opens the resume at that sentence. Interview answers are kept in the browser tab until they are saved, so a reload does not lose them, and are cleared when you sign out.
+* **How it helps**: The whole decision, from evidence to interview, is in one place.
+* **Checked by**: `frontend/e2e`. One test goes from a job description to a decision. Another opens all 17 pages at laptop and phone width in both colours and looks for sideways scrolling, script errors and accessibility problems.
+* **Alternatives rejected**: A pop-up for each candidate. It has no address, so it cannot be shared or opened twice.
+
+### Checkpoint 8: Email Center
+* **What it is**: Emails are drafts, which a person approves and then sends from their own mail server.
+* **Why it exists**: Approving existed on screen only, and nothing could be sent.
+* **How it works**: `core/mail.py` sends over SMTP. Changing an approved email turns it back into a draft. An email is claimed before it is sent, so two clicks send it once. If the app stops in the middle, the email is marked as not sent and says to check first. Sending is off until a server and a sender address are set.
+* **How it helps**: Nobody gets a message that no person has read.
+* **Known limits**: Tested with a small test mail server, not with Gmail or Outlook. "Sent" means your mail server accepted it, not that it arrived.
+* **Alternatives rejected**: An email service (cost, and it would see the candidates). Sending on approval: a second press is cheap, and a wrong email cannot be taken back.
+
+### Checkpoint 9: A worker that survives a restart
+* **What it is**: `worker/runner.py` checks resumes one job at a time from a list in the database.
+* **Why it exists**: The work used to run inside the web request's process and was lost when the app stopped.
+* **How it works**: The app starts the worker itself, or it runs on its own with `python -m app.worker`, as in Docker. It takes a task with one database update, so two workers never take the same one. At the start it picks up what was left, and checks results made with older rules again. Every hour it erases expired candidates.
+* **How it helps**: Closing the laptop in the middle of 200 resumes costs nothing.
+* **Alternatives rejected**: Redis with a queue library. It is one more service to run and back up for one task at a time.
+
+### Checkpoint 10: Measuring quality
+* **What it is**: `scripts/measure_quality.py` measures search, and the order of candidates against marks from people.
+* **Why it exists**: The point shares and limits were set by judgement. A claim of accuracy needs people's answers.
+* **Measured: search.** 31 job sentences for which a person had picked the matching sentence in a resume. How often the right passage came first, or in the first three:
+
+  | Model | Search | First | First 3 | First 5 |
+  | --- | --- | --- | --- | --- |
+  | MiniLM (used) | words and meaning | 55% | 90% | 97% |
+  | MiniLM | meaning only | 42% | 84% | 94% |
+  | either | words only | 55% | 90% | 94% |
+  | BGE small | words and meaning | 61% | 94% | 97% |
+
+  BGE is ahead by two examples of 31 in first place and one in the first three. That is too few to call a win, so the model stays. Meaning added one example to plain word search on this set.
+* **Not measured yet: order.** `measure_quality.py label` shows 50 pairs of a job and a resume and asks for your mark. `ranking` then reports how often the app orders two people as you did, for both models. Nobody has marked the pairs yet, so there is no accuracy to claim.
+* **Not measured: other local AI models.** Only `llama3.2:3b` was tried. Others are large downloads.
+* **Found while measuring**: Job posts gave "RESTful APIs" for "the rest of the team", and LinkedIn, Facebook and E-Verify from the text about applying. An accountant did not count as knowing accounting. These are fixed.
+
+### Checkpoint 10b: Fairness, retention and notice
+* **What it is**: A check that who someone is does not change the result, automatic erasing, and a text for candidates.
+* **How it works**: `measure_quality.py fairness` takes sample resumes, changes only the name, the gender words or the college, and checks them again. A short version runs with the tests. `RETENTION_DAYS` erases candidates after a number of days. `docs/CANDIDATE_NOTICE.md` is the text to adapt.
+* **Measured**: All 300 sample resumes, each checked against a job that asks for skills it has and skills it lacks. Five other names: 1,500 changes, no result moved. Two other colleges: 450 changes, two moved, because the check itself glued two words together. Gender words: 51 changes, one moved, and that was a real mistake. The app knew "Salesman" as a job title but not "Saleswoman", so a woman lost that job. Both were fixed. Repeating the gender and college changes on all 300 then moved nothing.
+* **Known limits**: This shows that these words do not change a result. It does not show that the results are fair: experience and job titles can themselves differ between groups, and only real outcomes would show that.
+* **Alternatives rejected**: Guessing gender or origin from names to compare groups. It is unreliable, and it creates the data one should not hold.
+
+### Checkpoint 11: Clean-up and documents
+* **What it is**: Unused files and settings are gone, and the documents describe the app as it is.
+* **Changed**: README, specification, security, deployment and design were rewritten, with new screenshots of invented data. Two documents about design choices and open questions were removed, because their subjects were gone or decided. The server no longer sends rate-limit headers, which held fixed made-up numbers.
+
 ---
 
-## 5. Five-Minute Interactive Demo Script & Technical Presentation Guide
+## 5. A five-minute demo
 
-When presenting or demoing Recruit Lens to engineering leaders, recruiters, or compliance officers, follow this structured 5-minute walkthrough:
-
-### Minute 1: The Core Problem & Architectural Philosophy
-- **The Problem:** Modern AI recruiting tools treat LLMs as black-box judges. They feed raw resumes into a prompt, ask the model to rate the candidate from 1 to 100, and hallucinate biased, ungrounded verdicts without recourse.
-- **The Solution:** Recruit Lens splits the recruitment pipeline into two strict boundaries:
-  1. *Deterministic Mathematical Scoring:* Monotonic 12-feature XGBoost regressor that calculates transparent feature match scores from verified extracted entities. An LLM is **never** permitted to calculate scores or assign tiers.
-  2. *Evidence-Grounded Agent Synthesis:* LLMs are employed solely to draft human-readable explanations, interview rubrics, and email templates—and every single claim **must** cite retrieved resume excerpts `[c_01]` and pass through an automated Self-RAG grounding critic.
-
-### Minute 2: Bulk Upload, Gate Recall & Memory Footprint
-- **Action:** Open the dashboard and demonstrate batch uploading 200 resumes.
-- **Key Talking Points:**
-  - Fast single-pass layout parsing with magic-byte PDF validation and 15 MB file size guards.
-  - Sequential parsing with heap memory trimming (`malloc_trim(0)`) and isolated ONNX embeddings (`models/minilm-l6-v2-quantized.onnx`) keeps total process tree memory under **350 MB RSS** (well below the 400 MB free-tier limit).
-  - The 200-resume pipeline finishes in **2.4 minutes** warm (under the 5-minute SPEC limit).
-
-### Minute 3: Explainable Scoring & Candidate Dossiers
-- **Action:** Click on a FastTrack candidate and show the Ranked Candidates table.
-- **Key Talking Points:**
-  - Notice the **strict omission of employer company names** from all tables and features to eliminate prestige bias.
-  - Open the candidate dossier: show the score breakdown gauge (Skills, Experience, Education, Semantic).
-  - Highlight the verified career timeline with explicit `"dates missing"` indicators instead of arbitrary 0-year assumptions.
-  - Point to the evidence tags: every bullet point links directly to its underlying resume chunk.
-
-### Minute 4: Blind Review Mode & What-If Sensitivity Simulator
-- **Action:** Toggle **Blind Review Mode** in settings, then open the What-If Simulator.
-- **Key Talking Points:**
-  - Blind mode automatically strips candidate names, emails, phone numbers, street addresses, dates of birth, and universities before review and before any LLM prompt submission.
-  - The **What-If Sensitivity Simulator** lets recruiters test counterfactual scenarios (e.g., *"What if this candidate had 2 more years of experience or knew Kafka?"*) to understand the model's decision boundaries and prevent algorithmic bias.
-
-### Minute 5: Human-Gated Copilot & Protected MCP Agent
-- **Action:** Ask the Grounded Copilot a question, then show the MCP server architecture.
-- **Key Talking Points:**
-  - Grounded Copilot answers recruiter questions using hybrid candidate chunk retrieval. If a skill or credential is absent, it strictly outputs *"Information not found in this resume."*
-  - The official **Python SDK MCP Server** allows external AI assistants (e.g. Claude Desktop) to inspect jobs and candidates read-only.
-  - Recruitment decisions (`make_decision`) strictly mandate a single-use human confirmation token generated from the Web UI—preventing autonomous agents from advancing or rejecting candidates without human sign-off.
+1. **The job (1 min).** Create a job from a description. Show the list it read, remove one item, and say that this list,
+   not the text, is what counts.
+2. **The resumes (1 min).** Add a few resumes and one photo. The photo is refused with a reason, and results arrive while
+   you watch.
+3. **The evidence (1 min).** Open the first candidate. Press a quote: the resume opens at that sentence. Point out that the
+   points add up to the score.
+4. **The decision (1 min).** In What-if, set a must-have to "Not found" and watch the result drop. Compare two people. Reject one
+   and show that a reason is required.
+5. **The limits (1 min).** Turn on blind review in Settings and show the list again. Write an email and show that Send only
+   appears after Approve. Say what is not proven yet: the order has not been compared with people's judgement.

@@ -101,7 +101,7 @@ COMMON_SKILLS: dict[str, list[str]] = {
     "Asana": [],
     "Shopify": [],
     "Xero": [],
-    "Accounting": [],
+    "Accounting": ["accountant"],
     "Bookkeeping": ["book-keeping"],
     "Spanish": [],
     "French": [],

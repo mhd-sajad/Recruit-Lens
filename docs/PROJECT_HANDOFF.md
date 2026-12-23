@@ -1,5 +1,7 @@
 # Recruit Lens — Project Handoff Document
 
+> **Out of date.** This describes v1.0.9, before the work of December 2026. Read `README.md` and Section 4b of `docs/PROJECT_EXPLAINED.md` for the app as it is now.
+
 **Snapshot date:** 2026-12-23
 **Repository state:** Branch `main`, HEAD `68c0aea` (tag `v1.0.9`), working tree clean (103 commits total, 23 tags: `v0.1.0` through `v1.0.9`)
 **Remote:** `git@github.com:mhd-sajad/Recruit-Lens.git`

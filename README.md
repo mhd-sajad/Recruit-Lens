@@ -1,190 +1,112 @@
-<div align="center">
-
 # Recruit Lens
 
-### Explainable, Evidence-Grounded AI Candidate Screening Platform
+Checks resumes against a job, shows the exact sentence behind every result, and leaves the decision to a
+person. It runs on your own computer and costs nothing to use.
 
-[![CI Pipeline](https://github.com/mhd-sajad/Recruit-Lens/actions/workflows/ci.yml/badge.svg)](https://github.com/mhd-sajad/Recruit-Lens/actions/workflows/ci.yml)
-[![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![React 19](https://img.shields.io/badge/React-19-61DAFB.svg?logo=react&logoColor=black)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-336791.svg?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![Coverage](https://img.shields.io/badge/Coverage-88%25-brightgreen.svg)](docs/coverage.json)
-[![Gitleaks Clean](https://img.shields.io/badge/Gitleaks-Zero%20Leaks-success.svg)](docs/SECURITY.md)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![CI](https://github.com/mhd-sajad/Recruit-Lens/actions/workflows/ci.yml/badge.svg)](https://github.com/mhd-sajad/Recruit-Lens/actions/workflows/ci.yml)
 
-<p align="center">
-  <b>No black-box score hallucinations. No prestige bias. Every claim cited to source text.</b><br>
-  Recruit Lens splits recruitment AI into mathematical monotonic scoring and evidence-grounded agent synthesis with an audit-backed human-in-the-loop workflow.
-</p>
+![A candidate's checklist](docs/screenshots/candidate.png)
 
-[Product Gallery](#product-screenshots-dark-theme) • [Core Capabilities](#core-capabilities) • [Architecture](#system-architecture) • [Quickstart](#quickstart-guide) • [Security](#security--governance)
+## What it does
 
----
+1. **Reads the job.** You paste the description, it lists the skills, years and education it asks for, and
+   you correct the list. Your list is what counts.
+2. **Checks each resume.** Every requirement is met, partly met, not found or unclear, with a quote from the
+   resume. The points add up to the score. No language model is involved in this step.
+3. **Helps you decide.** Compare two or three people, try other weights, ask a question about one resume,
+   take questions into the interview, and move people through the pipeline with a written reason.
+4. **Writes drafts.** Summaries, questions and answers come from passages of that one resume, and a sentence
+   that does not match its passage is dropped. Emails are drafts until a person approves and sends them.
 
-</div>
+Blind review hides names, contact details and colleges on the server. Erasing a candidate removes the file
+and everything made from it, and old resumes can be erased automatically.
 
-## The Problem & The Recruit Lens Paradigm
-
-Modern generative AI recruiting tools treat large language models as black-box judges. They feed entire candidate resumes into prompt templates, ask the model to rate the candidate from 1 to 100, and generate ungrounded, hallucinated evaluations. This introduces severe algorithmic flaws:
-
-- **Score Hallucination:** Models fabricate match scores based on resume formatting quality, keyword stuffing, or random prompt seed variations.
-- **Prestige Bias:** LLMs systematically over-index on elite university brands and big-tech employer logos rather than verified skill mastery.
-- **Ungrounded Verdicts:** Rejection and recommendation rationales cannot be verified against the applicant's real experience.
-
-### The Dual-Boundary Solution
-
-Recruit Lens enforces two non-negotiable architectural boundaries:
-
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│ 1. MATHEMATICAL SCORING ENGINE (Deterministic & Monotonic)             │
-│    - Fast layout-aware PDF extraction with magic-byte validation       │
-│    - 12-feature weighted score with every contribution shown       │
-│    - Strict exclusion of employer names to eradicate prestige bias     │
-│    - LLMs are NEVER permitted to compute scores or assign fit tiers    │
-└────────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│ 2. EVIDENCE-GROUNDED AGENT SYNTHESIS (Self-RAG Grounded)               │
-│    - Hybrid BM25 lexical + ONNX MiniLM dense vector retrieval          │
-│    - Every generated sentence MUST cite exact resume chunks [c_01]     │
-│    - Multi-turn adversarial Grounding Critic (0.0% False Acceptance)   │
-│    - Human confirmation required for any stage-advancing decision      │
-└────────────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## Product Screenshots (Dark Theme)
-
-| 1. Secure Recruiter Login | 2. Requisitions Command Center |
+| | |
 | :---: | :---: |
-| | ![Requisitions Screen](docs/screenshots/02_requisitions_screen.png) |
-| **3. Ranked Candidates Table** | **4. Evidence-Grounded Candidate Dossier** |
-| ![Ranked Table](docs/screenshots/03_candidates_table.png) | ![Candidate Dossier](docs/screenshots/04_candidate_dossier.png) |
-| **5. Hiring Pipeline Kanban Board** | **6. Recruiter Settings & Blind Review Mode** |
-| ![Pipeline Board](docs/screenshots/05_pipeline_board.png) | ![Settings Screen](docs/screenshots/06_settings_screen.png) |
+| ![Candidates](docs/screenshots/candidates.png) | ![Compare](docs/screenshots/compare.png) |
+| ![Pipeline](docs/screenshots/pipeline.png) | ![Emails](docs/screenshots/emails.png) |
 
----
-
-## Core Capabilities
-
-- **Explainable Monotonic Scoring:** 12 transparent features (must-have coverage, nice-to-have coverage, verified career tenure, education alignment, semantic cosine relevance). Scoring is monotonic: acquiring a required skill can never lower a candidate's score.
-- **Evidence-Backed Dossiers:** Every claim in candidate summaries, interview questions, and outreach emails carries interactive citation pills linking directly to the applicant's verified text chunks.
-- **Blind Review Anonymization:** One-click blind mode redacts candidate names, personal emails, phone numbers, residential addresses, graduation institutions, and file names across all API responses and UI views.
-- **What-If Sensitivity Simulator:** Recruiter sandbox to simulate candidate score shifts under counterfactual scenarios (e.g., adding 2 years of Kubernetes experience or weighting Python higher).
-- **Adversarial Prompt Injection Defense:** Multi-layer defense neutralizing indirect prompt injections (English, multilingual, role-spoofing, JSON-schema hijacking) concealed within submitted PDF documents.
-- **Job-Scoped Immutable Audit Trail:** Every upload, stage move, email approval and deletion is recorded with who did it and when.
-
----
-
-## System Architecture
-
-```mermaid
-flowchart TD
-    subgraph Client ["Recruiter Portal (React 19 + Tailwind CSS)"]
-        UI1[Requisitions Command Center]
-        UI2[Ranked Candidates & Blind Review]
-        UI3[Candidate Dossier with Citations]
-        UI4[What-If Sensitivity Simulator]
-        UI5[Pipeline Kanban & Email Center]
-    end
-
-    subgraph Core ["FastAPI Backend Engine (Python 3.13)"]
-        direction TB
-        A1[Auth & Tenant Isolation] --> A2[PDF Parser & Magic-Byte Gate]
-        A2 --> A3[Sequential Chunk Extraction]
-        A3 --> A4[Isolated Embedder - MiniLM ONNX]
-        A4 --> A5[Hybrid BM25 + Dense Retrieval]
-        A5 --> A6[12-Feature Weighted Scorer]
-        A6 --> A7[Self-RAG Grounding Critic & Guardrails]
-    end
-
-    subgraph Data ["Persistent Storage Layer"]
-        DB[(PostgreSQL 16 / SQLite)]
-        FS[Encrypted Local File Store]
-        AUDIT[Immutable Audit Trail]
-    end
-
-    Client <-->|REST + SSE + OpenAPI| Core
-    Core <-->|SQLAlchemy 2.0 Async| Data
-```
-
----
-
-## Quickstart Guide
-
-### Option A: Docker Compose (Recommended for Production)
-
-Run the containerized stack (PostgreSQL 16 + FastAPI Backend + Production Frontend Assets) with a single command:
+## Start it with Docker
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/mhd-sajad/Recruit-Lens.git
 cd Recruit-Lens
-
-# 2. Generate the two secrets Docker needs (kept in .env, which git ignores)
-scripts/setup_docker.sh
-
-# 3. Start PostgreSQL and the application
-docker compose up -d --build
-
-# 4. Create the first admin (asks for a password)
+scripts/setup_docker.sh          # makes the two secrets, kept in .env
+docker compose up -d --build     # database, app and worker
 docker compose exec app python /app/scripts/create_user.py --email you@example.com --role admin
-
-# 5. Open http://localhost:8000
 ```
 
-There is no default account and no public sign-up. To try the app with made-up data, run
+Open http://localhost:8000. There is no default account and no public sign-up; an admin adds people under
+Settings. To look around with made-up data, run
 `docker compose exec app python /app/scripts/seed_demo_workspace.py --email you@example.com`.
 
-### Option B: Local Development Setup
+## Start it for development
 
-**Prerequisites:** Python 3.13 with [uv](https://docs.astral.sh/uv/) and Node.js 24+.
+You need Python 3.13 with [uv](https://docs.astral.sh/uv/) and Node.js 24.
 
 ```bash
-# 1. Setup and start the Backend engine
 cd backend
 uv sync --all-extras
 uv run python ../scripts/create_user.py --email you@example.com --role admin
-
-# Start development API server
-uv run uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000 --reload
-
-# 2. In a separate terminal, start the Frontend Vite server
-cd ../frontend
-npm install
-npm run dev
-# Open http://localhost:5173
+uv run uvicorn app.main:app --reload
 ```
 
----
+```bash
+cd frontend
+npm install
+npm run dev        # http://localhost:5173
+```
 
----
+`scripts/run_checks.sh` runs the same checks as CI. The browser tests need a running app and an account
+in `E2E_EMAIL` and `E2E_PASSWORD`.
 
-## Security & Governance
+## Settings
 
-- **Zero Secrets in Repository:** Pre-commit and CI automated with Gitleaks scanning.
-- **Tenant Data Isolation:** Multi-tenant database design enforcing user-scoped queries across all requisitions, candidates, evaluations, and audit logs.
-- **Formula Injection Mitigation:** CSV exports automatically sanitize spreadsheet formula triggers (`=`, `+`, `-`, `@`).
-- **Strict File Upload Constraints:** 15 MB payload limit with PDF magic-byte validation (`%PDF-`) and malformed structure rejection.
-- **No PII Logging:** Request IDs are logged with structured JSON metadata; candidate names, emails, and resume bodies are excluded from application logs.
+Copy `.env.example` to `.env`. The ones people ask about:
 
----
+| Setting | Meaning |
+| --- | --- |
+| `LLM_PROVIDER` | `ollama` (default) writes text on your computer. `groq` sends resume passages without names to Groq, and needs `GROQ_API_KEY`. `off` uses the built-in templates. |
+| `SMTP_HOST`, `SMTP_FROM` | Your own mail server. Until both are set, emails can be written and copied but not sent. |
+| `RETENTION_DAYS` | Erase candidates this many days after upload. 0 is off. |
 
-## Limitations & Project Boundaries
+For AI text on your computer, install [Ollama](https://ollama.com) and run `ollama pull llama3.2:3b`. Without
+it the app works the same, with template text that is labelled as such.
 
-1. **Human Decision-Making:** Recruit Lens does not automate hiring or rejection decisions; it provides mathematically ranked evidence to assist human hiring managers.
-2. **Document Types:** Optimized for digital PDF resumes with embedded text streams. Low-quality bitmap scans require external OCR preprocessing.
-3. **Language Scope:** Extractor rules, skill taxonomies, and LLM templates are optimized for English-language technical roles.
-4. **Offline Resilience:** If third-party LLM providers are unavailable or rate-limited, Recruit Lens automatically falls back to deterministic rule-based templates with chunk citations.
+## How it is built
 
----
+```mermaid
+flowchart LR
+    B[Browser: React] -->|/api/v1| A[App: FastAPI]
+    A --> D[(PostgreSQL or SQLite)]
+    A --> F[Resume files]
+    W[Worker] --> D
+    W --> F
+    A -. on request .-> L[Ollama or Groq]
+```
 
-## License & Attributions
+A resume is cut into passages. Search inside that one resume combines keywords (BM25) with meaning (a small
+model that runs on the processor). The checklist uses fixed rules, a list of about 8,900 skills and that
+search. Work waits in the database, so a restart loses nothing.
 
-- **Software License:** [MIT License](LICENSE)
-- **Taxonomy Attribution:** This product incorporates skill, technology, and occupation taxonomies derived from **O\*NET 28.0**, sponsored by the U.S. Department of Labor, Employment and Training Administration (USDOL/ETA), used under the [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/) license.
+## What it cannot do
+
+- It reads English resumes in PDF or Word (`.docx`). Scans are reported, not read.
+- It only sees what the resume says. A low score is a reason to ask, not a verdict.
+- Its order has not been compared with people's judgement yet. `scripts/measure_quality.py` does that once
+  about 50 pairs are marked. See [the log](docs/PROJECT_EXPLAINED.md#section-4b-refinement-log-from-december-2026) for what has been measured.
+- Each account sees only its own jobs. Teams cannot share a job yet.
+- Rules for software that helps with hiring differ by country. Check yours before using it on real applicants.
+
+## Documents
+
+[Project explained](docs/PROJECT_EXPLAINED.md) ·
+[Specification](docs/SPEC.md) ·
+[Deployment](docs/DEPLOY_STEPS.md) ·
+[Backups](docs/BACKUP.md) ·
+[Security](docs/SECURITY.md) ·
+[Design](docs/design-system.md) ·
+[Notice for candidates](docs/CANDIDATE_NOTICE.md)
+
+The skill list uses data from **O\*NET**, sponsored by the U.S. Department of Labor, Employment and Training
+Administration, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

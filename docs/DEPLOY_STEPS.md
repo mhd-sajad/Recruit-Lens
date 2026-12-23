@@ -1,92 +1,52 @@
-# Recruit Lens Deployment Runbook
+# Deployment
 
-This guide covers deployment options for Recruit Lens within free-tier infrastructure limits (Hugging Face Spaces, Render, Supabase, Vercel, and Docker Compose).
+## On your own computer or server (recommended)
 
----
+Follow "Start it with Docker" in the [README](../README.md). It starts PostgreSQL, the app and the worker, and
+opens port 8000 on that computer only. To let others in, put a web server with HTTPS in front of it, such as
+Caddy or nginx.
 
-## Architecture & Hosting Free-Tier Fit
-
-| Component | Recommended Free Host | Free-Tier Limits | Footprint in Recruit Lens | Status |
-| :--- | :--- | :--- | :--- | :--- |
-| **Backend API** | Hugging Face Spaces (Docker) | 2 vCPU, 16 GB RAM, 50 GB disk | Peak RSS ~350 MB, CPU < 0.5s/cand | **Excellent Fit** |
-| **Alternative Backend** | Render Web Service | 512 MB RAM, spins down on idle | Peak RSS ~350 MB, 50s cold start | **Viable Fit** |
-| **Database** | Supabase (PostgreSQL) | 500 MB DB, 2 direct connections | Schema ~15 MB, asyncpg pooled | **Excellent Fit** |
-| **Frontend Portal** | Cloudflare Pages / Vercel | Unlimited bandwidth, CDN edge | Static bundle 701 KB JS / 57 KB CSS | **Instant Edge** |
-| **All-in-One Local** | Docker Compose | Local resources | Self-contained, zero cloud cost | **One Command** |
-
----
-
-## Option 1: One-Click Local Production with Docker Compose
-
-Ensure Docker and Docker Compose are installed:
+**Update**
 
 ```bash
-# 1. Clone repository
-git clone https://github.com/mhd-sajad/Recruit-Lens.git
-cd Recruit-Lens
-
-# 2. Generate the two secrets Docker needs
-scripts/setup_docker.sh
-
-# 3. Start services (PostgreSQL 16 + FastAPI + static React frontend)
+git pull
 docker compose up -d --build
-
-# 4. Create the first admin (asks for a password)
-docker compose exec app python /app/scripts/create_user.py --email you@example.com --role admin
-
-# 5. Open http://localhost:8000
 ```
 
----
+The database is upgraded at the start. Results from an older version are checked again by themselves.
+Make a [backup](BACKUP.md) first.
 
-## Option 2: Hugging Face Spaces (Limits & Verification)
+**Emails.** Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USERNAME`, `SMTP_PASSWORD` and `SMTP_FROM` in `.env`.
+Gmail and Outlook need an app password. Then run `docker compose up -d`.
 
-- **Hardware Limits:** CPU Basic free tier offers 2 vCPU, 16 GB RAM. The space automatically sleeps after 48 hours of inactivity.
-- **Docker Account Requirement:** Note that Hugging Face now requires a verified credit card on file to initialize custom Docker Spaces (even on the free tier). If unverified or blocked, proceed to Option 3 (Render Web Service).
+**AI text.** The containers use Ollama on the same computer. On Linux, Ollama must listen for them:
+start it with `OLLAMA_HOST=0.0.0.0` and block port 11434 from outside. Or set `LLM_PROVIDER=groq` with
+`GROQ_API_KEY`; a key alone does nothing.
 
-1. Go to [huggingface.co/new-space](https://huggingface.co/new-space).
-2. Space Name: `recruit-lens`.
-3. Space SDK: Choose **Docker** -> **Blank**.
-4. Set Repository Secrets in Space Settings:
-   - `DATABASE_URL`: `sqlite+aiosqlite:///app/data/recruit_lens.db` (or external Supabase PostgreSQL URL).
-   - `JWT_SECRET_KEY`: Generate with `openssl rand -hex 32`.
-   - `GROQ_API_KEY`: *(Optional)* Your Groq API key for generative LLM text synthesis.
-5. Push the repository to the Hugging Face Space git remote:
-   ```bash
-   git remote add space https://huggingface.co/spaces/<your-username>/recruit-lens
-   git push space main
-   ```
-6. Hugging Face Spaces builds the multi-stage `Dockerfile`, runs database migrations, and exposes the full application over HTTPS on port 7860/8000.
+**Automatic erasing.** Set `RETENTION_DAYS`. The worker looks every hour.
 
----
+**A database made before December 2026** still has the old password `postgres`, and the app now uses the one in
+`.env`. Change it once (this step has not been tried on a real old install yet, so make a backup first):
 
-## Option 3: Render (Free-Tier Fallback) + Supabase (PostgreSQL)
+```bash
+docker compose up -d db
+docker compose exec db psql -U postgres -c "ALTER USER postgres PASSWORD 'the POSTGRES_PASSWORD from .env'"
+docker compose up -d --build
+```
 
-If Hugging Face Docker is blocked due to payment verification, Render provides a zero-cost Docker Web Service fallback:
-- **Render Free-Tier Limits:** 0.1 CPU, 512 MB RAM, spins down (sleeps) after 15 minutes of inactivity; 50-second cold-start on incoming HTTP requests. Process RSS must remain strictly under 512 MB (Recruit Lens peaks at 286 MB RSS, safely within this limit).
+## On a free host
 
-### Step 1: Create Supabase PostgreSQL Database
-1. Create a free project at [supabase.com](https://supabase.com).
-2. Retrieve the connection string:
-   `postgresql+asyncpg://postgres.[REF]:[PASSWORD]@aws-0-[REGION].pooler.supabase.com:6543/postgres?ssl=require`
+The Docker image serves the pages and the API together, so one service is enough. The worker runs inside it.
+Resumes are personal data: check that you may store them there.
 
-### Step 2: Deploy Backend to Render
-1. Create a **New Web Service** connected to your GitHub repository.
-2. Runtime: **Docker** (using repository `Dockerfile`).
-3. Environment Variables:
-   - `DATABASE_URL`: Your Supabase connection string.
-   - `JWT_SECRET_KEY`: Secure 64-char hex string.
-   - `ENVIRONMENT`: `production`.
-   - `CORS_ORIGINS`: `["https://your-frontend.pages.dev"]`
-4. Deploy service. The health check endpoint is `/health`. Render exposes port 8000 automatically.
+Free hosts usually forget files when they restart, so use a hosted PostgreSQL and file store, for example
+Supabase. Set these:
 
-### Step 3: Deploy Frontend to Cloudflare Pages (or Vercel)
-1. In Cloudflare Dashboard, go to **Workers & Pages** -> **Create Application** -> **Pages**.
-2. Connect `Recruit-Lens` repository:
-   - Framework preset: **Vite**
-   - Root directory: `frontend`
-   - Build command: `npm run build`
-   - Output directory: `dist`
-3. Environment variable:
-   - `VITE_API_URL`: Your Render backend URL (e.g. `https://recruit-lens-api.onrender.com`).
-4. Click **Save and Deploy**.
+- `DATABASE_URL`: `postgresql+asyncpg://…`
+- `JWT_SECRET_KEY`: from `openssl rand -hex 32`
+- `STORAGE_BACKEND=supabase`, `SUPABASE_URL`, `SUPABASE_KEY`
+- `LLM_PROVIDER=off`, or `groq` with `GROQ_API_KEY`
+- `WORKERS=1` when the service has 512 MB of memory
+
+The health address is `/health`. The port comes from `PORT`, or 8000. This way of running it has not been tested
+since the changes of December 2026.

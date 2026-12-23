@@ -80,6 +80,7 @@ COMMON_TITLE_MARKERS = {
     "mechanic",
     "machinist",
     "salesman",
+    "saleswoman",
     "salesperson",
     "estimator",
     "controller",
@@ -318,7 +319,7 @@ TITLE_END_BLACKLIST = re.compile(
 )
 
 AWARD_AND_CERT_REGEX = re.compile(
-    r"\b(?:teacher|employee|associate|salesman|manager|officer)\s+of\s+the\s+(?:year|month|quarter)\b|"
+    r"\b(?:teacher|employee|associate|sales(?:man|woman|person)|manager|officer)\s+of\s+the\s+(?:year|month|quarter)\b|"
     r"\bpci\s+compliance\b|\b(?:cisco\s+certified|ccna|attendant\s+console)\b|"
     r"\btracking\s+system\b|\baward\b",
     re.IGNORECASE,
