@@ -1,17 +1,14 @@
 """
 Scoring Engine: Explainable Candidate Scoring Models
 
-Provides two scoring implementations:
-1. WeightedBaselineScorer: Deterministic, transparent linear combination with missing-data
+WeightedBaselineScorer: Deterministic, transparent linear combination with missing-data
    reweighting and exact additive feature attributions.
-2. MonotonicXGBoostScorer: Gradient boosted trees with strict monotonic constraints
-   (e.g., more matched must-haves or higher coverage never lowers candidate score).
 
 Core Principle: Scoring NEVER uses an LLM. Zero hallucinations; strict deterministic grounding.
 """
 
 import logging
-from typing import Any, Literal
+from typing import Literal
 
 import numpy as np
 from pydantic import BaseModel, Field
@@ -19,26 +16,6 @@ from pydantic import BaseModel, Field
 from app.core.features import CandidateFeatureVector
 
 logger = logging.getLogger(__name__)
-
-# Ordered feature keys for model inputs
-FEATURE_ORDER: list[str] = [
-    "must_have_coverage",
-    "nice_to_have_coverage",
-    "matched_must_count",
-    "matched_nice_count",
-    "inferred_count",
-    "missing_must_count",
-    "years_gap",
-    "seniority_gap",
-    "education_match",
-    "title_match",
-    "skill_recency",
-    "dense_similarity",
-]
-
-# Monotonic constraints: +1 = positive, -1 = negative, 0 = unconstrained
-# Missing must count must strictly decrease or hold score; all others increase or hold
-MONOTONIC_CONSTRAINTS: tuple[int, ...] = (1, 1, 1, 1, 1, -1, 1, 0, 1, 1, 1, 1)
 
 # Default baseline weights for normalized features
 DEFAULT_BASELINE_WEIGHTS: dict[str, float] = {
@@ -69,7 +46,7 @@ class CandidateScoreResult(BaseModel):
     resume_id: str
     job_id: str | None = None
     final_score: float = Field(ge=0.0, le=1.0)
-    model_name: Literal["weighted_baseline", "monotonic_xgboost"]
+    model_name: Literal["weighted_baseline"]
     feature_contributions: list[FeatureContribution] = Field(default_factory=list)
     base_value: float = 0.0
     overall_confidence: float = Field(ge=0.0, le=1.0, default=1.0)
@@ -214,93 +191,3 @@ class WeightedBaselineScorer:
             overall_confidence=round(avg_conf, 2),
             data_missing_warnings=data_warnings,
         )
-
-
-class MonotonicXGBoostScorer:
-    """
-    Gradient boosted trees trained with monotonic constraints:
-    - More matched must-haves, higher coverage, or longer relevant tenure never lowers score.
-    - More missing must-haves never raises score.
-    """
-
-    def __init__(self, model_path: str | None = None) -> None:
-        self.model: Any = None
-        if model_path:
-            self.load(model_path)
-
-    def train(
-        self,
-        x_train: np.ndarray,
-        y_train: np.ndarray,
-        params: dict[str, Any] | None = None,
-    ) -> None:
-        """Train XGBoost regressor with strict monotonic constraints."""
-        import xgboost as xgb
-
-        default_params: dict[str, Any] = {
-            "n_estimators": 100,
-            "max_depth": 3,
-            "learning_rate": 0.05,
-            "subsample": 0.8,
-            "colsample_bytree": 0.8,
-            "monotone_constraints": str(MONOTONIC_CONSTRAINTS),
-            "objective": "reg:squarederror",
-            "random_state": 42,
-        }
-        if params:
-            default_params.update(params)
-
-        self.model = xgb.XGBRegressor(**default_params)
-        self.model.fit(x_train, y_train)
-
-    def score(self, features: CandidateFeatureVector) -> CandidateScoreResult:
-        """Predict score using trained monotonic XGBoost model."""
-        if self.model is None:
-            raise RuntimeError("MonotonicXGBoostScorer model has not been trained or loaded.")
-
-        x = features.to_numpy_array().reshape(1, -1)
-        pred = float(self.model.predict(x)[0])
-        final_score = float(np.clip(pred, 0.0, 1.0))
-
-        # Compute feature importance / contribution
-        # Use tree feature importances as baseline attribution
-        importances = getattr(self.model, "feature_importances_", np.zeros(len(FEATURE_ORDER)))
-        contributions: list[FeatureContribution] = []
-
-        feature_dict = features.to_feature_dict()
-        for idx, name in enumerate(FEATURE_ORDER):
-            val = feature_dict.get(name, 0.0)
-            imp = float(importances[idx]) if idx < len(importances) else 0.0
-            contrib = val * imp
-            contributions.append(
-                FeatureContribution(
-                    feature_name=name,
-                    feature_value=round(val, 4),
-                    contribution=round(contrib, 4),
-                    percentage_of_score=round(imp * 100.0, 1),
-                    is_missing=False,
-                )
-            )
-
-        return CandidateScoreResult(
-            resume_id=features.resume_id,
-            job_id=features.job_id,
-            final_score=round(final_score, 4),
-            model_name="monotonic_xgboost",
-            feature_contributions=contributions,
-            base_value=0.0,
-            overall_confidence=0.9,
-            data_missing_warnings=[],
-        )
-
-    def save(self, path: str) -> None:
-        """Save model to disk."""
-        if self.model:
-            self.model.save_model(path)
-
-    def load(self, path: str) -> None:
-        """Load model from disk."""
-        import xgboost as xgb
-
-        self.model = xgb.XGBRegressor()
-        self.model.load_model(path)

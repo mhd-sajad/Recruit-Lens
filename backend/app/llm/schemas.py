@@ -209,22 +209,6 @@ class CritiqueResult(BaseModel):
     critique_notes: str = ""
 
 
-class CandidateAgentResult(BaseModel):
-    """Consolidated generation result across all agents for a single candidate."""
-
-    candidate_id: str
-    explanation: CandidateExplanation
-    interview_questions: InterviewQuestionsResult
-    emails: EmailsResult
-    critique: CritiqueResult
-    is_fallback: bool = False
-    prompt_tokens: int = 0
-    completion_tokens: int = 0
-    cached_tokens: int = 0
-    latency_ms: float = 0.0
-    injection_detected: bool = False
-
-
 class CopilotCitation(BaseModel):
     """Citation referencing supporting evidence chunk in candidate resume."""
 

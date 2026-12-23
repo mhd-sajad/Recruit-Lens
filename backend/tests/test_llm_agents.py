@@ -1,15 +1,9 @@
 """
-Tests for LLM Agents (Explainer, Interviewer, Emailer), Templates, and Orchestrator.
+Tests for LLM Agents (Explainer, Interviewer, Emailer) and Templates.
 """
 
 import pytest
 
-from app.llm.orchestrator import (
-    AgentOrchestrator,
-    AgentState,
-    InMemoryAgentRepository,
-)
-from app.llm.provider import NoLLMProvider
 from app.llm.schemas import (
     EvidenceChunk,
     EvidencePacket,
@@ -75,89 +69,6 @@ def test_deterministic_templates(sample_packet: EvidencePacket) -> None:
     assert "critique" not in rejection_lower
     assert "deficit" not in rejection_lower
     assert "points" not in rejection_lower
-
-
-@pytest.mark.asyncio
-async def test_orchestrator_pipeline_and_idempotency(sample_packet: EvidencePacket) -> None:
-    """Verify Orchestrator runs through all states, logs tokens, and resumes idempotently."""
-    repo = InMemoryAgentRepository()
-    orchestrator = AgentOrchestrator(
-        provider=NoLLMProvider(),
-        repository=repo,
-        max_concurrency=2,
-    )
-
-    observed_states: list[AgentState] = []
-
-    async def callback(run_id: str, cand_id: str, state: AgentState, elapsed: float) -> None:
-        observed_states.append(state)
-
-    # First execution
-    res1 = await orchestrator.run_candidate(
-        sample_packet, run_id="run_100", progress_callback=callback
-    )
-    assert res1.candidate_id == sample_packet.candidate_id
-    assert res1.is_fallback is True  # NoLLMProvider triggers deterministic templates
-    assert res1.explanation is not None
-    assert res1.interview_questions is not None
-    assert res1.emails is not None
-
-    # Check observed state transitions
-    assert AgentState.EVIDENCE_PACKED in observed_states
-    assert AgentState.EXPLAINING in observed_states
-    assert AgentState.INTERVIEW_GEN in observed_states
-    assert AgentState.EMAIL_GEN in observed_states
-    assert AgentState.CRITIQUING in observed_states
-    assert AgentState.COMPLETED in observed_states
-
-    # Check repository state
-    saved = await repo.get_record("run_100", sample_packet.candidate_id)
-    assert saved is not None
-    assert saved.state == AgentState.COMPLETED
-
-    # Second execution (Idempotency check: should return saved result without re-running)
-    observed_states.clear()
-    res2 = await orchestrator.run_candidate(
-        sample_packet, run_id="run_100", progress_callback=callback
-    )
-    assert res2.candidate_id == res1.candidate_id
-    assert len(observed_states) == 0  # No transitions needed, returned from cache
-
-
-@pytest.mark.asyncio
-async def test_orchestrator_batch_concurrency_and_failure_isolation() -> None:
-    """Verify batch execution runs concurrently and isolates candidate-level failures."""
-    repo = InMemoryAgentRepository()
-    orchestrator = AgentOrchestrator(
-        provider=NoLLMProvider(),
-        repository=repo,
-        max_concurrency=3,
-    )
-
-    # Create 3 packets
-    packets = [
-        EvidencePacket(
-            candidate_id=f"cand_batch_{i}",
-            retrieved_chunks=[
-                EvidenceChunk(
-                    chunk_id="c_01",
-                    resume_id=f"cand_batch_{i}",
-                    section="EXPERIENCE",
-                    text=f"Engineer {i} background with Python.",
-                )
-            ],
-            matched_must_skills=["Python"],
-            years_experience=float(i + 2),
-            assigned_tier="Review",
-        )
-        for i in range(3)
-    ]
-
-    results = await orchestrator.run_batch(packets, run_id="batch_run_01")
-    assert len(results) == 3
-    for i, res in enumerate(results):
-        assert res.candidate_id == f"cand_batch_{i}"
-        assert res.explanation is not None
 
 
 def test_rejection_email_strict_safety_no_numeric_scores_or_negative_reasons() -> None:

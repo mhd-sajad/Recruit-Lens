@@ -4,9 +4,6 @@ import {
   Shield,
   Sun,
   Moon,
-  Link,
-  Save,
-  CheckCircle2,
   Search,
   BookOpen,
 } from "lucide-react";
@@ -15,9 +12,6 @@ import { useAuth } from "../../context/AuthContext";
 export const SettingsScreen: React.FC = () => {
   const { isDarkMode, setIsDarkMode, isBlindMode, setIsBlindMode } = useAuth();
 
-  const [webhookUrl, setWebhookUrl] = useState("https://api.company-ats.internal/webhooks/recruit-lens");
-  const [exportFormat, setExportFormat] = useState<"json" | "csv">("json");
-  const [saveSuccess, setSaveSuccess] = useState(false);
   const [glossaryQuery, setGlossaryQuery] = useState("");
 
   const glossaryItems = [
@@ -64,12 +58,6 @@ export const SettingsScreen: React.FC = () => {
       item.definition.toLowerCase().includes(glossaryQuery.toLowerCase())
   );
 
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaveSuccess(true);
-    setTimeout(() => setSaveSuccess(false), 2500);
-  };
-
   return (
     <div className="space-y-6 max-w-5xl">
       {/* Header */}
@@ -81,7 +69,7 @@ export const SettingsScreen: React.FC = () => {
           </h1>
         </div>
         <p className="text-xs text-[var(--text-secondary)] mt-1">
-          Configure screening defaults, webhooks, and explore plain-language recruitment definitions.
+          Configure screening defaults and explore plain-language recruitment definitions.
         </p>
       </div>
 
@@ -144,67 +132,6 @@ export const SettingsScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* ATS Webhook & Export Config */}
-        <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface)] p-5 shadow-xs space-y-4">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)] flex items-center gap-2">
-            <Link className="w-4 h-4 text-blue-500" />
-            <span>ATS Webhook & Export Integration</span>
-          </h2>
-
-          <form onSubmit={handleSave} className="space-y-3 text-xs">
-            <div>
-              <label
-                htmlFor="webhook-url-input"
-                className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
-              >
-                ATS Outbound Webhook URL
-              </label>
-              <input
-                id="webhook-url-input"
-                type="url"
-                value={webhookUrl}
-                onChange={(e) => setWebhookUrl(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono bg-[var(--canvas)] text-[var(--text-primary)] border border-[var(--border-default)] rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="export-format-select"
-                className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
-              >
-                Default Export Format
-              </label>
-              <select
-                id="export-format-select"
-                value={exportFormat}
-                onChange={(e) => setExportFormat(e.target.value as "json" | "csv")}
-                className="w-full px-3 py-2 text-xs bg-[var(--canvas)] text-[var(--text-primary)] border border-[var(--border-default)] rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                <option value="json">JSON (Full evidence graph & citations)</option>
-                <option value="csv">CSV (Ranked summary table)</option>
-              </select>
-            </div>
-
-            <div className="flex items-center justify-between pt-2">
-              {saveSuccess ? (
-                <span className="text-xs font-semibold text-emerald-500 flex items-center gap-1">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Settings saved!
-                </span>
-              ) : (
-                <div />
-              )}
-
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-xs transition-colors cursor-pointer"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>Save Settings</span>
-              </button>
-            </div>
-          </form>
-        </div>
       </div>
 
       {/* Searchable Plain-Language Glossary */}

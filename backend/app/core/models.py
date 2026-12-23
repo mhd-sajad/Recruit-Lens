@@ -60,31 +60,11 @@ class ResumeParseResult(BaseModel):
     skills: list[str]
 
 
-class JDScrapeResult(BaseModel):
-    """Result produced by SSRF-safe JD scraper."""
-
-    url: str
-    domain: str
-    title: str | None = None
-    company: str | None = None
-    clean_text: str
-    word_count: int
-
-
 class ResumeChunk(BaseModel):
     """Section-aware chunk extracted from parsed resume for retrieval."""
 
     chunk_id: str
     resume_id: str
     section: str
-    text: str
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-
-class JDChunk(BaseModel):
-    """Query chunk extracted from a job description."""
-
-    chunk_id: str
-    jd_id: str
     text: str
     metadata: dict[str, Any] = Field(default_factory=dict)

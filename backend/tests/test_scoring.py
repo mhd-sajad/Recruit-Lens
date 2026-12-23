@@ -1,9 +1,8 @@
-"""Unit tests for Candidate Scoring Engine (Weighted Baseline & Monotonic XGBoost)."""
+"""Unit tests for Candidate Scoring Engine."""
 
 from app.core.features import CandidateFeatureVector, FeatureValue
 from app.core.scoring import (
     CandidateScoreResult,
-    MonotonicXGBoostScorer,
     WeightedBaselineScorer,
 )
 
@@ -76,31 +75,3 @@ def test_weighted_baseline_missing_data_reweighting() -> None:
     assert len(res.data_missing_warnings) > 0
     # Missing feature should have 0 contribution, but total score shouldn't be zeroed
     assert res.final_score > 0.5
-
-
-def test_monotonic_xgboost_scorer_monotonicity() -> None:
-    import numpy as np
-
-    scorer = MonotonicXGBoostScorer()
-    # Create simple monotonic training data
-    x_tr = np.zeros((20, 12), dtype=np.float32)
-    y_tr = np.zeros(20, dtype=np.float32)
-
-    for i in range(20):
-        cov = i / 20.0
-        x_tr[i, 0] = cov  # must_have_coverage
-        x_tr[i, 2] = cov * 4  # matched_must_count
-        x_tr[i, 5] = (1.0 - cov) * 4  # missing_must_count
-        y_tr[i] = 0.2 + 0.7 * cov
-
-    scorer.train(x_tr, y_tr, params={"n_estimators": 20, "max_depth": 2})
-
-    # Test monotonicity: increasing must_have_coverage must never decrease score
-    scores: list[float] = []
-    for cov_val in [0.1, 0.3, 0.5, 0.7, 0.9, 1.0]:
-        fv = create_feature_vector(must_cov=cov_val, missing_must=(1.0 - cov_val) * 4)
-        score = scorer.score(fv).final_score
-        scores.append(score)
-
-    for i in range(len(scores) - 1):
-        assert scores[i] <= scores[i + 1] + 1e-5, f"Monotonicity violation at step {i}: {scores}"

@@ -19,7 +19,7 @@
   Recruit Lens splits recruitment AI into mathematical monotonic scoring and evidence-grounded agent synthesis with an audit-backed human-in-the-loop workflow.
 </p>
 
-[Product Gallery](#product-screenshots-dark-theme) • [Core Capabilities](#core-capabilities) • [Architecture](#system-architecture) • [Quickstart](#quickstart-guide) • [MCP Server](#official-model-context-protocol-mcp-server) • [Security](#security--governance)
+[Product Gallery](#product-screenshots-dark-theme) • [Core Capabilities](#core-capabilities) • [Architecture](#system-architecture) • [Quickstart](#quickstart-guide) • [Security](#security--governance)
 
 ---
 
@@ -41,7 +41,7 @@ Recruit Lens enforces two non-negotiable architectural boundaries:
 ┌────────────────────────────────────────────────────────────────────────┐
 │ 1. MATHEMATICAL SCORING ENGINE (Deterministic & Monotonic)             │
 │    - Fast layout-aware PDF extraction with magic-byte validation       │
-│    - 12-feature monotonic XGBoost model trained on verified skills     │
+│    - 12-feature weighted score with every contribution shown       │
 │    - Strict exclusion of employer names to eradicate prestige bias     │
 │    - LLMs are NEVER permitted to compute scores or assign fit tiers    │
 └────────────────────────────────────────────────────────────────────────┘
@@ -77,7 +77,7 @@ Recruit Lens enforces two non-negotiable architectural boundaries:
 - **Blind Review Anonymization:** One-click blind mode redacts candidate names, personal emails, phone numbers, residential addresses, graduation institutions, and file names across all API responses and UI views.
 - **What-If Sensitivity Simulator:** Recruiter sandbox to simulate candidate score shifts under counterfactual scenarios (e.g., adding 2 years of Kubernetes experience or weighting Python higher).
 - **Adversarial Prompt Injection Defense:** Multi-layer defense neutralizing indirect prompt injections (English, multilingual, role-spoofing, JSON-schema hijacking) concealed within submitted PDF documents.
-- **Job-Scoped Immutable Audit Trail:** Cryptographic SHA-256 state tracking for every score calculation, human decision override, and webhook dispatch.
+- **Job-Scoped Immutable Audit Trail:** Every upload, stage move, email approval and deletion is recorded with who did it and when.
 
 ---
 
@@ -99,9 +99,8 @@ flowchart TD
         A2 --> A3[Sequential Chunk Extraction]
         A3 --> A4[Isolated Embedder - MiniLM ONNX]
         A4 --> A5[Hybrid BM25 + Dense Retrieval]
-        A5 --> A6[12-Feature Monotonic XGBoost Scorer]
+        A5 --> A6[12-Feature Weighted Scorer]
         A6 --> A7[Self-RAG Grounding Critic & Guardrails]
-        A7 --> A8[Official Python SDK MCP Server]
     end
 
     subgraph Data ["Persistent Storage Layer"]
@@ -163,13 +162,6 @@ npm run dev
 ```
 
 ---
-
-## Official Model Context Protocol (MCP) Server
-
-Recruit Lens provides a native, specification-compliant MCP server (`backend/app/mcp/server.py`) powered by the official Python SDK. This enables AI assistants (such as Claude Desktop or custom agents) to inspect recruiting workflows safely:
-
-- **Read-Only Tools:** `list_jobs`, `search_candidates`, `get_candidate_report`, `draft_email`.
-- **Human-Gated Decision Tool:** `make_decision` advances a candidate's pipeline stage. To prevent autonomous agents from making unreviewed hiring decisions, this action **strictly requires** a single-use confirmation token (`McpConfirmationToken`) generated from the Web UI by a human recruiter.
 
 ---
 

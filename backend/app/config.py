@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     """Application settings validated at runtime."""
 
     model_config = SettingsConfigDict(
+        hide_input_in_errors=True,
         env_file=os.environ.get("ENV_FILE", str(ROOT / ".env")),
         env_file_encoding="utf-8",
         extra="ignore",
@@ -71,7 +72,6 @@ class Settings(BaseSettings):
 
     # Retrieval & Embeddings Configuration
     EMBEDDING_MODEL: Literal["minilm", "bge-small"] = "minilm"
-    PRIMARY_RETRIEVAL_ENGINE: Literal["bm25", "hybrid", "dense"] = "bm25"
 
     # Storage Abstraction
     STORAGE_BACKEND: Literal["local", "supabase"] = "local"

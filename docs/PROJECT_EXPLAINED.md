@@ -1051,6 +1051,13 @@ older entry above, this log is right.
 - **How it helps:** Only people you create accounts for can see candidates.
 - **Alternatives rejected:** A public sign-up page (anyone could reach candidate data); a default admin with a forced password change (there is a window where the default works); a paid login provider (cost, and it needs the internet).
 
+### Checkpoint 1a: Removing what was never used
+- **What it is:** The XGBoost model and its training code, the agent state machine, the drift monitor, the job-page web loader, the MCP server, the webhook setting and 33 one-off measurement scripts with their reports are gone.
+- **Why:** None of them affected what a recruiter saw. The live score always came from the weighted scorer, and the model was trained on labels the project generated itself. Unused code still has to be updated, secured and explained.
+- **How it works:** A migration drops the three empty tables and the unused API key column. Five heavy packages leave the install. Everything stays readable in git history before this commit. The hand-labelled search pairs are kept for checkpoint 10.
+- **How it helps:** A smaller install, fewer security updates, and documents that describe the real product.
+- **Alternatives rejected:** Keeping the parts switched off (they still need upkeep); finishing the trained model (there are no human labels to train it on).
+
 ---
 
 ## 5. Five-Minute Interactive Demo Script & Technical Presentation Guide

@@ -1,6 +1,6 @@
 """
 Tests for LLM guardrails, prompt injection neutralization, PII redaction,
-and proof that resume injection cannot affect Monotonic XGBoost scoring.
+and proof that resume injection cannot affect scoring.
 """
 
 from app.core.features import extract_candidate_features

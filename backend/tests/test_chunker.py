@@ -1,6 +1,5 @@
-"""Tests for resume and JD chunking modules."""
+"""Tests for the resume chunking module."""
 
-from app.core.jd_chunker import chunk_jd_text
 from app.core.models import ContactPII, ResumeParseResult
 from app.core.resume_chunker import chunk_resume, word_sliding_window
 
@@ -13,22 +12,6 @@ def test_word_sliding_window() -> None:
     assert windows[0] == "word1 word2 word3 word4 word5"
     assert windows[1] == "word4 word5 word6 word7 word8"
     assert windows[2] == "word7 word8 word9 word10"
-
-
-def test_chunk_jd_text() -> None:
-    """Verify JD chunker handles short and long JDs."""
-    short_jd = "Senior Python Developer required with experience in FastAPI and PostgreSQL."
-    short_chunks = chunk_jd_text(short_jd, "jd_101", chunk_size=50)
-    assert len(short_chunks) == 1
-    assert short_chunks[0].chunk_id == "jd_101_001"
-    assert short_chunks[0].jd_id == "jd_101"
-
-    long_jd = " ".join(f"skill_{i}" for i in range(250))
-    long_chunks = chunk_jd_text(long_jd, "jd_202", chunk_size=100, overlap=20)
-    assert len(long_chunks) >= 3
-    for c in long_chunks:
-        assert c.jd_id == "jd_202"
-        assert c.chunk_id.startswith("jd_202_")
 
 
 def test_chunk_resume_section_provenance() -> None:

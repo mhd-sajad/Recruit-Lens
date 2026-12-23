@@ -7,34 +7,27 @@ Covers:
 3. Corrupt PDF upload rejection (magic byte validation).
 4. Large 100-page document parsing and chunk boundedness.
 5. Blind Mode PII redaction (zero candidate identity leakage).
-6. MCP server tools and one-time confirmation token gating.
-7. Feature and score drift detection (PSI, KS).
 """
 
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock
 
-import numpy as np
 import pytest
 from httpx import AsyncClient
 from reportlab.pdfgen import canvas
 
 from app.auth.security import create_access_token, hash_password
-from app.core.monitoring import compute_ks_drift, compute_psi
 from app.core.pdf_parser import parse_resume_pdf
 from app.db.models import (
     Evaluation,
     EvidenceChunkModel,
     Job,
-    McpConfirmationToken,
     Resume,
     User,
 )
 from app.db.session import AsyncSessionLocal
 from app.llm.copilot import answer_copilot_query
 from app.llm.guardrails import redact_pii_blind_mode
-from app.mcp.server import make_decision
 
 
 @pytest.mark.asyncio
@@ -232,115 +225,3 @@ async def test_resilience_copilot_not_found_rule() -> None:
         assert res.found_in_resume is False
         assert "not found in this resume" in res.answer.lower()
         assert len(res.citations) == 0
-
-
-@pytest.mark.asyncio
-async def test_resilience_mcp_decision_token_enforcement() -> None:
-    """MCP make_decision must reject unauthorized attempts without valid confirmation tokens."""
-    api_key = "test_scoped_mock_token_for_unit_tests"  # gitleaks:allow
-
-    async with AsyncSessionLocal() as session:
-        user = User(
-            email="mcp_user@lens.local",
-            hashed_password=hash_password("Password123!"),
-            role="recruiter",
-            api_key=api_key,
-        )
-        session.add(user)
-        await session.commit()
-        await session.refresh(user)
-
-        job = Job(user_id=user.id, title="Sales Manager", raw_text="B2B sales.")
-        session.add(job)
-        await session.flush()
-
-        resume = Resume(
-            user_id=user.id,
-            job_id=job.id,
-            filename="cand3.pdf",
-            storage_path="/tmp/cand3.pdf",
-            file_hash="hash789",
-            raw_text="Enterprise sales professional.",
-        )
-        session.add(resume)
-        await session.flush()
-
-        evaluation = Evaluation(
-            user_id=user.id,
-            job_id=job.id,
-            resume_id=resume.id,
-            total_score=75.0,
-            tier="Review",
-            stage="screened",
-            confidence=1.0,
-            evidence_hash="evhash789",
-        )
-        session.add(evaluation)
-        await session.commit()
-        await session.refresh(evaluation)
-
-        # 1. Attempt decision with invalid token -> MUST FAIL
-        bad_res = await make_decision(
-            api_key=api_key,
-            evaluation_id=evaluation.id,
-            decision="shortlisted",
-            confirmation_token="invalid_token_xyz",
-        )
-        assert bad_res.get("success") is False
-        assert "Confirmation token is invalid" in bad_res.get("error", "")
-
-        # 2. Create valid confirmation token
-        valid_token = "mcp_valid_token_test_fixture"  # gitleaks:allow
-        token_rec = McpConfirmationToken(
-            user_id=user.id,
-            token=valid_token,
-            action="make_decision",
-            target_id=evaluation.id,
-            decision="shortlisted",
-            is_used=False,
-            expires_at=datetime.now(UTC) + timedelta(minutes=15),
-        )
-        session.add(token_rec)
-        await session.commit()
-
-        # 3. Attempt decision with valid token -> MUST SUCCEED
-        good_res = await make_decision(
-            api_key=api_key,
-            evaluation_id=evaluation.id,
-            decision="shortlisted",
-            confirmation_token=valid_token,
-        )
-        assert good_res.get("success") is True
-        assert good_res.get("new_stage") == "shortlisted"
-
-        # 4. Attempt reuse of same token -> MUST FAIL (single use)
-        reuse_res = await make_decision(
-            api_key=api_key,
-            evaluation_id=evaluation.id,
-            decision="shortlisted",
-            confirmation_token=valid_token,
-        )
-        assert reuse_res.get("success") is False
-
-
-def test_drift_metrics_psi_and_ks() -> None:
-    """Verify statistical drift calculations for monitoring."""
-    np.random.seed(42)
-    baseline = np.random.normal(loc=70, scale=10, size=500)
-
-    # Identical distribution with minor noise -> very low PSI, no drift
-    identical = baseline + np.random.normal(loc=0, scale=0.5, size=500)
-    psi_stable = compute_psi(baseline, identical)
-    ks_stable = compute_ks_drift(baseline, identical)
-
-    assert psi_stable < 0.10  # Stable threshold (< 0.10)
-    assert ks_stable["drift_detected"] is False
-
-    # Shifted distribution -> high PSI, significant drift detected
-    drifted = np.random.normal(loc=45, scale=15, size=500)
-    psi_drifted = compute_psi(baseline, drifted)
-    ks_drifted = compute_ks_drift(baseline, drifted)
-
-    assert psi_drifted > 0.25  # Significant drift threshold (> 0.25)
-    assert ks_drifted["drift_detected"] is True
-    assert ks_drifted["p_value"] < 0.05
