@@ -130,3 +130,15 @@ def test_skills_come_from_the_right_place() -> None:
     assert reqs.must_have_skills[:2] == ["Python", "PostgreSQL"]
     assert len(reqs.must_have_skills) == 3 and reqs.must_have_skills[2].count(" or ") == 2
     assert reqs.nice_to_have_skills == ["Terraform"]
+
+
+def test_ordinary_words_and_application_text_are_not_skills() -> None:
+    text = """Requirements:
+- You excel in a busy team and support the rest of the office
+- Experience with REST and Excel
+- Apply through LinkedIn. We take part in E-Verify.
+"""
+    assert set(extract_job_requirements(text).must_have_skills) == {
+        "RESTful APIs",
+        "Microsoft Excel",
+    }

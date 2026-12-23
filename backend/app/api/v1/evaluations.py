@@ -167,6 +167,7 @@ async def list_evaluations_for_job(
                 missing_must_haves=[r["name"] for r in must if r["status"] != "met"],
                 reason=blind(breakdown.get("reason"), pii) if is_blind else breakdown.get("reason"),
                 warnings=(ev.resume.parse_result_json or {}).get("warnings", []),
+                next_stages=sorted(ALLOWED_TRANSITIONS.get(ev.stage, set())),
             )
         )
 

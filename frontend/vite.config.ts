@@ -3,6 +3,8 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
+  // The security policy only allows files, so nothing may be built into the page as data.
+  build: { assetsInlineLimit: 0 },
   server: {
     port: 5173,
     host: "127.0.0.1",

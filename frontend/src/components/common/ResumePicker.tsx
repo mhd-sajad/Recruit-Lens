@@ -1,12 +1,9 @@
 import React, { useRef, useState } from "react";
 import { FileText, Trash2, Upload } from "lucide-react";
-import type { SkippedFile } from "../../lib/api";
+import type { SkippedFile } from "../../types/api";
 
 /** Drop zone and list of chosen resumes, shared by Create job and Add candidates. */
-export const ResumePicker: React.FC<{ files: File[]; onChange: (files: File[]) => void }> = ({
-  files,
-  onChange,
-}) => {
+export const ResumePicker: React.FC<{ files: File[]; onChange: (files: File[]) => void }> = ({ files, onChange }) => {
   const input = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const add = (list: FileList | null) => {
@@ -28,19 +25,13 @@ export const ResumePicker: React.FC<{ files: File[]; onChange: (files: File[]) =
           setIsDragging(false);
           add(e.dataTransfer.files);
         }}
-        className={`w-full border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition-colors ${
-          isDragging
-            ? "border-indigo-500 bg-indigo-500/10"
-            : "border-[var(--border-default)] hover:border-indigo-500/50 hover:bg-[var(--bg-subtle)]"
+        className={`w-full rounded-xl border-2 border-dashed p-8 text-center transition-colors ${
+          isDragging ? "border-accent bg-accent-soft" : "border-field hover:border-accent hover:bg-subtle"
         }`}
       >
-        <Upload size={32} className="mx-auto text-indigo-400 mb-3" />
-        <span className="block text-sm font-semibold text-[var(--text-primary)]">
-          Drop resumes here or click to browse
-        </span>
-        <span className="block text-xs text-[var(--text-secondary)] mt-1">
-          PDF or Word (.docx), up to 10 MB each
-        </span>
+        <Upload size={28} className="mx-auto mb-3 text-accent" aria-hidden />
+        <span className="block font-semibold">Drop resumes here or click to browse</span>
+        <span className="mt-1 block text-sm text-muted">PDF or Word (.docx), up to 10 MB each</span>
       </button>
       <input
         ref={input}
@@ -55,21 +46,18 @@ export const ResumePicker: React.FC<{ files: File[]; onChange: (files: File[]) =
         }}
       />
       {files.length > 0 && (
-        <ul className="space-y-1.5 max-h-60 overflow-y-auto">
+        <ul className="max-h-60 space-y-1.5 overflow-y-auto">
           {files.map((f, i) => (
-            <li
-              key={`${f.name}-${i}`}
-              className="flex items-center gap-2 p-2.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-default)] text-xs"
-            >
-              <FileText size={16} className="text-indigo-400 shrink-0" />
-              <span className="flex-1 truncate text-[var(--text-primary)]">{f.name}</span>
+            <li key={`${f.name}-${i}`} className="flex items-center gap-2 rounded-lg bg-subtle px-3 py-2 text-sm">
+              <FileText size={16} className="shrink-0 text-accent" aria-hidden />
+              <span className="flex-1 truncate">{f.name}</span>
               <button
                 type="button"
                 onClick={() => onChange(files.filter((_, n) => n !== i))}
-                className="p-1 text-[var(--text-secondary)] hover:text-rose-400"
+                className="p-1 text-muted hover:text-bad"
                 aria-label={`Remove ${f.name}`}
               >
-                <Trash2 size={13} />
+                <Trash2 size={15} />
               </button>
             </li>
           ))}
@@ -79,5 +67,12 @@ export const ResumePicker: React.FC<{ files: File[]; onChange: (files: File[]) =
   );
 };
 
-export const describeSkipped = (skipped: SkippedFile[]): string =>
-  `Not added. ${skipped.map((s) => `${s.filename}: ${s.reason}.`).join(" ")}`;
+export const SkippedFiles: React.FC<{ skipped: SkippedFile[] }> = ({ skipped }) => (
+  <ul>
+    {skipped.map((s) => (
+      <li key={s.filename}>
+        {s.filename}: {s.reason}.
+      </li>
+    ))}
+  </ul>
+);

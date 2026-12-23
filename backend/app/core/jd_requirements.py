@@ -92,6 +92,9 @@ NOT_NEEDED = re.compile(
     re.I,
 )
 
+# These are nearly always in the text about applying, not in the work.
+APPLYING = {"LinkedIn", "Facebook", "E-Verify", "Job posting"}
+
 NUMBER_WORDS = {
     w: n
     for n, w in enumerate(
@@ -212,6 +215,7 @@ def _skills_in(line: str, taxonomy: SkillTaxonomy) -> list[str]:
         (start, end, item["skill"])
         for item in taxonomy.extract_skills_from_text(line)
         for start, end in item["spans"]
+        if item["skill"] not in APPLYING
     )
     # Drop a match that sits inside a longer one ("SQL" in "SQL Server").
     spans: list[tuple[int, int, str]] = []

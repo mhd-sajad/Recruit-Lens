@@ -323,3 +323,22 @@ async def test_what_if_questions_and_ai_text_through_the_api(
     assert (await post(what_if)).status_code == 409
     listed = await async_client.get(f"/api/v1/evaluations/job/{job_id}", headers=auth)
     assert listed.json()[0]["must_have_coverage"] is None
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("Maria Lopez\nmaria.lopez@", "Muhammad Hussain\nmuhammad@"),
+        ("Maria Lopez\nmaria.lopez@", "Ruby Chase\nruby@"),  # a name that is also a skill
+        ("State University", "Howard University"),
+        ("State University", "Harvard University"),
+        ("Backend engineer who", "Chairwoman of the sorority, backend engineer who"),
+    ],
+)
+def test_who_someone_is_does_not_change_the_result(old: str, new: str) -> None:
+    """scripts/measure_quality.py fairness does the same on hundreds of real resumes."""
+    job = JOB.model_copy(update={"must_have_skills": ["Python", "PostgreSQL", "Ruby"]})
+    assert old in RESUME
+    before, after = check(RESUME, job), check(RESUME.replace(old, new), job)
+    assert status_of(after) == status_of(before)
+    assert after.score == before.score

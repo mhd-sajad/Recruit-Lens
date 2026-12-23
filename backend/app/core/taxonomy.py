@@ -33,6 +33,9 @@ AMBIGUOUS_SKILL_STOPLIST: set[str] = {
     "tiktok",
 }
 
+# "The rest of the team" and "excel in this role" are not skills.
+ORDINARY_WORD = re.compile(r"(?!REST\b)(?i:rest)\b|excel (?:in|at)\b")
+
 # Programming language context regex for disambiguating "Go"
 GO_CONTEXT_REGEX = re.compile(
     r"(?:"
@@ -187,6 +190,9 @@ class SkillTaxonomy:
 
                 # 1. Ambiguity stop-list filter: reject generic non-technical words
                 if norm_canon in AMBIGUOUS_SKILL_STOPLIST or m_lower in AMBIGUOUS_SKILL_STOPLIST:
+                    continue
+
+                if ORDINARY_WORD.match(text, match.start()):
                     continue
 
                 # 2. Context rule for Go programming language

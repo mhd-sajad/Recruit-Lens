@@ -1,72 +1,48 @@
-import React, { createContext, useContext, useState, useCallback } from "react";
-import { CheckCircle2, AlertCircle, Info, X } from "lucide-react";
+import React, { createContext, useCallback, useContext, useRef, useState } from "react";
+import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 
-export type ToastType = "success" | "error" | "info";
-
-interface ToastItem {
-  id: string;
+type Tone = "success" | "error" | "info";
+interface Toast {
+  id: number;
   message: string;
-  type: ToastType;
+  tone: Tone;
 }
 
-interface ToastContextType {
-  showToast: (message: string, type?: ToastType) => void;
-}
-
-const ToastContext = createContext<ToastContextType | undefined>(undefined);
+const ToastContext = createContext<{ showToast: (message: string, tone?: Tone) => void } | null>(null);
+const ICONS = { success: CheckCircle2, error: AlertCircle, info: Info };
+const COLORS = { success: "text-good", error: "text-bad", info: "text-accent" };
 
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
-
-  const showToast = useCallback((message: string, type: ToastType = "info") => {
-    const id = Math.random().toString(36).substring(2, 9);
-    setToasts((prev) => [...prev, { id, message, type }]);
-
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4500);
-  }, []);
-
-  const dismissToast = (id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const nextId = useRef(0);
+  const close = useCallback((id: number) => setToasts((all) => all.filter((t) => t.id !== id)), []);
+  const showToast = useCallback(
+    (message: string, tone: Tone = "info") => {
+      const id = nextId.current++;
+      setToasts((all) => [...all, { id, message, tone }]);
+      setTimeout(() => close(id), tone === "error" ? 9000 : 4500);
+    },
+    [close]
+  );
 
   return (
     <ToastContext.Provider value={{ showToast }}>
       {children}
       <div
-        className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"
         aria-live="polite"
-        aria-atomic="true"
+        className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
       >
-        {toasts.map((toast) => {
-          const typeClasses = {
-            success: "bg-emerald-950/90 text-emerald-200 border-emerald-800",
-            error: "bg-red-950/90 text-red-200 border-red-800",
-            info: "bg-slate-900/90 text-slate-200 border-slate-700",
-          }[toast.type];
-
-          const Icon = {
-            success: CheckCircle2,
-            error: AlertCircle,
-            info: Info,
-          }[toast.type];
-
+        {toasts.map(({ id, message, tone }) => {
+          const Icon = ICONS[tone];
           return (
             <div
-              key={toast.id}
-              className={`flex items-start gap-2.5 p-3 rounded-[8px] border shadow-lg pointer-events-auto transition-all text-sm ${typeClasses}`}
-              role="status"
+              key={id}
+              className="pointer-events-auto flex items-start gap-2.5 rounded-lg border bg-surface p-3 text-sm shadow-lg"
             >
-              <Icon size={18} className="shrink-0 mt-0.5" aria-hidden="true" />
-              <div className="flex-1 text-xs sm:text-sm font-medium">{toast.message}</div>
-              <button
-                type="button"
-                onClick={() => dismissToast(toast.id)}
-                className="text-slate-400 hover:text-white shrink-0 p-0.5 rounded cursor-pointer"
-                aria-label="Dismiss notification"
-              >
-                <X size={14} />
+              <Icon size={18} className={`mt-px shrink-0 ${COLORS[tone]}`} aria-hidden />
+              <span className="flex-1">{message}</span>
+              <button type="button" onClick={() => close(id)} aria-label="Dismiss" className="text-muted hover:text-ink">
+                <X size={16} />
               </button>
             </div>
           );
@@ -76,10 +52,8 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 };
 
-export const useToast = () => {
+export function useToast() {
   const context = useContext(ToastContext);
-  if (!context) {
-    throw new Error("useToast must be used within a ToastProvider");
-  }
+  if (!context) throw new Error("useToast must be used within a ToastProvider");
   return context;
-};
+}

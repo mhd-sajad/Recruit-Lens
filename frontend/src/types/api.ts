@@ -142,6 +142,7 @@ export interface EvaluationSummaryResponse {
   missing_must_haves: string[];
   reason: string | null;
   warnings: string[];
+  next_stages: string[];
 }
 
 /** An exact place in the saved resume text. */

@@ -1,15 +1,12 @@
-/**
- * Strict OpenAPI-typed API Client for Recruit Lens Frontend.
- */
-
 import type {
   AuditLogResponse,
   BackgroundTaskResponse,
-  CandidateTier,
-  EmailDraftResponse,
-  EmailSendResponse,
+  CopilotQueryResponse,
+  EmailCreateRequest,
+  EmailResponse,
+  EmailSettingsResponse,
+  EmailUpdateRequest,
   EvaluationDetailResponse,
-  EvaluationStage,
   EvaluationSummaryResponse,
   InterviewFeedbackCreate,
   InterviewFeedbackResponse,
@@ -17,370 +14,194 @@ import type {
   JobExtractRequirementsResponse,
   JobResponse,
   JobUpdateRequest,
-  PipelineAnalyticsResponse,
+  PasswordChangeRequest,
   ResumeResponse,
   StageTransitionResponse,
   TokenResponse,
+  UploadResponse,
+  UserCreateRequest,
   UserLoginRequest,
   UserResponse,
   UserSettingsResponse,
   UserSettingsUpdate,
+  UserUpdateRequest,
   WhatIfRequest,
   WhatIfResponse,
+  WriteResponse,
 } from "../types/api";
 
-const BASE_URL = import.meta.env.VITE_API_URL || "";
-
-export interface SkippedFile {
-  filename: string;
-  reason: string;
-}
-
-export interface UploadResult {
-  task_id: string;
-  job_id: string;
-  resume_count: number;
-  skipped: SkippedFile[];
-}
-
 export class ApiError extends Error {
-  status: number;
-  data: unknown;
-
-  constructor(status: number, message: string, data?: unknown) {
+  constructor(
+    public status: number,
+    message: string
+  ) {
     super(message);
     this.name = "ApiError";
-    this.status = status;
-    this.data = data;
   }
 }
 
-function getAuthHeader(): Record<string, string> {
-  const token = localStorage.getItem("access_token");
-  return token ? { Authorization: `Bearer ${token}` } : {};
+export const errorText = (error: unknown) =>
+  error instanceof ApiError ? error.message : "Could not reach the server. Please try again.";
+
+// --- Session ---
+
+const ACCESS = "access_token";
+const REFRESH = "refresh_token";
+export const SESSION_ENDED = "recruit-lens:session-ended";
+
+export const hasSession = () => !!localStorage.getItem(ACCESS);
+
+export function saveSession(tokens: TokenResponse) {
+  localStorage.setItem(ACCESS, tokens.access_token);
+  localStorage.setItem(REFRESH, tokens.refresh_token);
 }
 
-async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const headers = {
-    "Content-Type": "application/json",
-    ...getAuthHeader(),
-    ...(options.headers || {}),
+export function clearSession() {
+  localStorage.removeItem(ACCESS);
+  localStorage.removeItem(REFRESH);
+}
+
+/** Get a new access token. A refresh token works once, so tabs take turns. */
+async function renewSession(usedToken: string | null): Promise<boolean> {
+  const renew = async () => {
+    if (localStorage.getItem(ACCESS) !== usedToken) return hasSession(); // someone else just did it
+    const refresh_token = localStorage.getItem(REFRESH);
+    if (!refresh_token) return false;
+    const response = await fetch("/api/v1/auth/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token }),
+    });
+    if (response.ok) saveSession((await response.json()) as TokenResponse);
+    // A server that is restarting must not end the session.
+    else if (response.status !== 401) throw new ApiError(response.status, "The server is not ready.");
+    return response.ok;
+  };
+  if (navigator.locks) return navigator.locks.request("recruit-lens-session", renew);
+  // shortcut: without locks (plain http on another computer) only one tab is protected
+  pending ??= renew().finally(() => (pending = null));
+  return pending;
+}
+let pending: Promise<boolean> | null = null;
+
+// --- Requests ---
+
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
+  const attempt = async () => {
+    const token = localStorage.getItem(ACCESS);
+    const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+    const isForm = body instanceof FormData;
+    if (body !== undefined && !isForm) headers["Content-Type"] = "application/json";
+    const response = await fetch(`/api/v1/${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
+    });
+    return { token, response };
   };
 
-  const response = await fetch(`${BASE_URL}${endpoint}`, {
-    ...options,
-    headers,
-  });
-
-  if (response.status === 204) {
-    return {} as T;
-  }
-
-  const contentType = response.headers.get("content-type") || "";
-  if (!response.ok) {
-    let errorDetail = "API request failed";
-    let errorData = null;
-    try {
-      if (contentType.includes("application/json")) {
-        errorData = await response.json();
-        errorDetail = errorData.detail || errorData.message || JSON.stringify(errorData);
-      } else {
-        errorDetail = await response.text();
-      }
-    } catch {
-      // ignore parse failure
+  const first = await attempt();
+  let response = first.response;
+  if (response.status === 401 && first.token) {
+    if (await renewSession(first.token)) response = (await attempt()).response;
+    if (response.status === 401) {
+      clearSession();
+      window.dispatchEvent(new Event(SESSION_ENDED));
     }
-    throw new ApiError(response.status, errorDetail, errorData);
   }
-
-  if (contentType.includes("application/json")) {
-    return (await response.json()) as T;
-  }
-  return (await response.text()) as unknown as T;
+  if (!response.ok) throw new ApiError(response.status, await readError(response));
+  return response;
 }
 
+async function readError(response: Response): Promise<string> {
+  try {
+    const { detail } = (await response.json()) as { detail: unknown };
+    if (typeof detail === "string") return detail;
+    // Validation problems come as a list: name the field and what is wrong with it.
+    if (Array.isArray(detail)) {
+      return detail
+        .map((d: { loc: string[]; msg: string }) => `${String(d.loc.at(-1)).replaceAll("_", " ")}: ${d.msg}`)
+        .join(". ");
+    }
+  } catch {
+    // Not JSON, for example a page from a proxy.
+  }
+  return `The server answered with an error (${response.status}).`;
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await send(method, path, body);
+  const text = await response.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+const get = <T>(path: string) => request<T>("GET", path);
+const post = <T>(path: string, body?: unknown) => request<T>("POST", path, body);
+const put = <T>(path: string, body: unknown) => request<T>("PUT", path, body);
+const del = (path: string) => request<void>("DELETE", path);
+
 export const api = {
-  // Auth & Settings
-  login: async (credentials: UserLoginRequest): Promise<TokenResponse> => {
-    return request<TokenResponse>("/api/v1/auth/login", {
-      method: "POST",
-      body: JSON.stringify(credentials),
-    });
+  login: (body: UserLoginRequest) => post<TokenResponse>("auth/login", body),
+  logout: () => post<void>("auth/logout", { refresh_token: localStorage.getItem(REFRESH) ?? "" }),
+  me: () => get<UserResponse>("auth/me"),
+  settings: () => get<UserSettingsResponse>("auth/settings"),
+  saveSettings: (body: UserSettingsUpdate) => put<UserSettingsResponse>("auth/settings", body),
+  changePassword: (body: PasswordChangeRequest) => post<void>("users/me/password", body),
+  users: () => get<UserResponse[]>("users/"),
+  createUser: (body: UserCreateRequest) => post<UserResponse>("users/", body),
+  updateUser: (id: string, body: UserUpdateRequest) => put<UserResponse>(`users/${id}`, body),
+
+  jobs: () => get<JobResponse[]>("jobs/"),
+  job: (id: string) => get<JobResponse>(`jobs/${id}`),
+  createJob: (body: JobCreateRequest) => post<JobResponse>("jobs/", body),
+  updateJob: (id: string, body: JobUpdateRequest) => put<JobResponse>(`jobs/${id}`, body),
+  deleteJob: (id: string) => del(`jobs/${id}`),
+  screenJob: (id: string) => post<JobResponse>(`jobs/${id}/screen`),
+  readRequirements: (raw_text: string) =>
+    post<JobExtractRequirementsResponse>("jobs/extract-requirements", { raw_text }),
+  task: (id: string) => get<BackgroundTaskResponse>(`tasks/${id}`),
+  cancelTask: (id: string) => post<BackgroundTaskResponse>(`tasks/${id}/cancel`),
+
+  resumes: (jobId: string) => get<ResumeResponse[]>(`resumes/job/${jobId}`),
+  uploadResumes: (jobId: string, files: File[]) => {
+    const form = new FormData();
+    files.forEach((f) => form.append("files", f));
+    return post<UploadResponse>(`resumes/upload/${jobId}`, form);
   },
+  deleteResume: (id: string) => del(`resumes/${id}`),
 
-  logout: async (refreshToken: string): Promise<void> => {
-    return request<void>("/api/v1/auth/logout", {
-      method: "POST",
-      body: JSON.stringify({ refresh_token: refreshToken }),
-    });
-  },
+  candidates: (jobId: string) => get<EvaluationSummaryResponse[]>(`evaluations/job/${jobId}`),
+  candidate: (id: string) => get<EvaluationDetailResponse>(`evaluations/${id}`),
+  deleteCandidate: (id: string) => del(`evaluations/${id}`),
+  moveStage: (id: string, to_stage: string, notes: string) =>
+    post<StageTransitionResponse>(`evaluations/${id}/stage`, { to_stage, notes }),
+  addNote: (id: string, text: string) => post<void>(`evaluations/${id}/notes`, { text }),
+  write: (id: string) => post<WriteResponse>(`evaluations/${id}/write`),
+  whatIf: (id: string, body: WhatIfRequest) => post<WhatIfResponse>(`evaluations/${id}/what-if`, body),
+  ask: (evaluation_id: string, question: string) =>
+    post<CopilotQueryResponse>("copilot/query", { evaluation_id, question }),
+  feedback: (id: string) => get<InterviewFeedbackResponse[]>(`evaluations/${id}/interview-feedback`),
+  saveFeedback: (id: string, body: InterviewFeedbackCreate) =>
+    post<InterviewFeedbackResponse>(`evaluations/${id}/interview-feedback`, body),
 
-  getMe: async (): Promise<UserResponse> => {
-    return request<UserResponse>("/api/v1/auth/me");
-  },
+  emails: () => get<EmailResponse[]>("emails/"),
+  emailSettings: () => get<EmailSettingsResponse>("emails/settings"),
+  createEmail: (body: EmailCreateRequest) => post<EmailResponse>("emails/", body),
+  updateEmail: (id: string, body: EmailUpdateRequest) => put<EmailResponse>(`emails/${id}`, body),
+  approveEmail: (id: string) => post<EmailResponse>(`emails/${id}/approve`),
+  sendEmail: (id: string) => post<EmailResponse>(`emails/${id}/send`),
+  deleteEmail: (id: string) => del(`emails/${id}`),
 
-  getSettings: async (): Promise<UserSettingsResponse> => {
-    return request<UserSettingsResponse>("/api/v1/auth/settings");
-  },
-
-  updateSettings: async (payload: UserSettingsUpdate): Promise<UserSettingsResponse> => {
-    return request<UserSettingsResponse>("/api/v1/auth/settings", {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    });
-  },
-
-  // Jobs
-  listJobs: async (): Promise<JobResponse[]> => {
-    return request<JobResponse[]>("/api/v1/jobs/");
-  },
-
-  getJob: async (jobId: string): Promise<JobResponse> => {
-    return request<JobResponse>(`/api/v1/jobs/${jobId}`);
-  },
-
-  createJob: async (payload: JobCreateRequest): Promise<JobResponse> => {
-    return request<JobResponse>("/api/v1/jobs/", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-  },
-
-  extractRequirements: async (rawText: string): Promise<JobExtractRequirementsResponse> => {
-    return request<JobExtractRequirementsResponse>("/api/v1/jobs/extract-requirements", {
-      method: "POST",
-      body: JSON.stringify({ raw_text: rawText }),
-    });
-  },
-
-  updateJob: async (jobId: string, payload: JobUpdateRequest): Promise<JobResponse> => {
-    return request<JobResponse>(`/api/v1/jobs/${jobId}`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    });
-  },
-
-  deleteJob: async (jobId: string): Promise<void> => {
-    return request<void>(`/api/v1/jobs/${jobId}`, {
-      method: "DELETE",
-    });
-  },
-
-  // Resumes & Ingestion
-  uploadResumes: async (jobId: string, files: File[]): Promise<UploadResult> => {
-    const formData = new FormData();
-    files.forEach((f) => formData.append("files", f));
-
-    const response = await fetch(`${BASE_URL}/api/v1/resumes/upload/${jobId}`, {
-      method: "POST",
-      headers: {
-        ...getAuthHeader(),
-      },
-      body: formData,
-    });
-
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({ detail: "Upload failed" }));
-      throw new ApiError(response.status, err.detail || "Upload failed", err);
-    }
-    return (await response.json()) as UploadResult;
-  },
-
-  listResumesForJob: async (jobId: string): Promise<ResumeResponse[]> => {
-    return request<ResumeResponse[]>(`/api/v1/resumes/job/${jobId}`);
-  },
-
-  // Tasks
-  getTask: async (taskId: string): Promise<BackgroundTaskResponse> => {
-    return request<BackgroundTaskResponse>(`/api/v1/tasks/${taskId}`);
-  },
-
-  cancelTask: async (taskId: string): Promise<{ status: string }> => {
-    return request<{ status: string }>(`/api/v1/tasks/${taskId}/cancel`, {
-      method: "POST",
-    });
-  },
-
-  // Evaluations & Candidates
-  listEvaluationsForJob: async (
-    jobId: string,
-    filters?: { tier?: CandidateTier; stage?: EvaluationStage }
-  ): Promise<EvaluationSummaryResponse[]> => {
-    const params = new URLSearchParams();
-    if (filters?.tier) params.append("tier", filters.tier);
-    if (filters?.stage) params.append("stage", filters.stage);
-    const qs = params.toString() ? `?${params.toString()}` : "";
-    return request<EvaluationSummaryResponse[]>(`/api/v1/evaluations/job/${jobId}${qs}`);
-  },
-
-  getEvaluation: async (evalId: string): Promise<EvaluationDetailResponse> => {
-    return request<EvaluationDetailResponse>(`/api/v1/evaluations/${evalId}`);
-  },
-
-  updateStage: async (
-    evalId: string,
-    toStage: EvaluationStage,
-    notes?: string
-  ): Promise<StageTransitionResponse> => {
-    return request<StageTransitionResponse>(`/api/v1/evaluations/${evalId}/stage`, {
-      method: "POST",
-      body: JSON.stringify({ to_stage: toStage, notes }),
-    });
-  },
-
-  submitInterviewFeedback: async (
-    evalId: string,
-    feedback: InterviewFeedbackCreate
-  ): Promise<InterviewFeedbackResponse> => {
-    return request<InterviewFeedbackResponse>(
-      `/api/v1/evaluations/${evalId}/interview-feedback`,
-      {
-        method: "POST",
-        body: JSON.stringify(feedback),
-      }
-    );
-  },
-
-  getInterviewFeedback: async (evalId: string): Promise<InterviewFeedbackResponse[]> => {
-    return request<InterviewFeedbackResponse[]>(
-      `/api/v1/evaluations/${evalId}/interview-feedback`
-    );
-  },
-
-  getEmails: async (evalId: string): Promise<EmailDraftResponse[]> => {
-    return request<EmailDraftResponse[]>(`/api/v1/evaluations/${evalId}/emails`);
-  },
-
-  updateEmailDraft: async (
-    emailId: string,
-    payload: { subject?: string; body?: string }
-  ): Promise<EmailDraftResponse> => {
-    return request<EmailDraftResponse>(`/api/v1/evaluations/emails/${emailId}`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    });
-  },
-
-  approveEmailDraft: async (emailId: string): Promise<EmailDraftResponse> => {
-    return request<EmailDraftResponse>(`/api/v1/evaluations/emails/${emailId}/approve`, {
-      method: "POST",
-    });
-  },
-
-  sendEmailDraft: async (
-    emailId: string,
-    dryRun: boolean = true
-  ): Promise<EmailSendResponse> => {
-    return request<EmailSendResponse>(`/api/v1/evaluations/emails/${emailId}/send`, {
-      method: "POST",
-      body: JSON.stringify({ dry_run: dryRun }),
-    });
-  },
-
-  simulateWhatIf: async (evalId: string, requestData: WhatIfRequest): Promise<WhatIfResponse> => {
-    return request<WhatIfResponse>(`/api/v1/evaluations/${evalId}/what-if`, {
-      method: "POST",
-      body: JSON.stringify(requestData),
-    });
-  },
-
-  triggerLLMGeneration: async (evalId: string): Promise<{ status: string }> => {
-    return request<{ status: string }>(`/api/v1/evaluations/${evalId}/generate-llm`, {
-      method: "POST",
-    });
-  },
-
-  softDeleteEvaluation: async (evalId: string): Promise<void> => {
-    return request<void>(`/api/v1/evaluations/${evalId}`, {
-      method: "DELETE",
-    });
-  },
-
-  hardDeleteEvaluation: async (evalId: string): Promise<{ status: string }> => {
-    return request<{ status: string }>(`/api/v1/evaluations/${evalId}/hard-delete`, {
-      method: "DELETE",
-    });
-  },
-
-  // Reports & Analytics
-  getPipelineAnalytics: async (jobId?: string): Promise<PipelineAnalyticsResponse> => {
-    const qs = jobId ? `?job_id=${encodeURIComponent(jobId)}` : "";
-    return request<PipelineAnalyticsResponse>(`/api/v1/evaluations/reports/analytics${qs}`);
-  },
-
-  // Audit Logs
-  listAuditLogs: async (limit: number = 100, jobId?: string): Promise<AuditLogResponse[]> => {
-    const params = new URLSearchParams();
-    if (limit) params.append("limit", limit.toString());
-    if (jobId && !jobId.includes("backend")) params.append("job_id", jobId);
-    const qs = params.toString() ? `?${params.toString()}` : "";
-    return request<AuditLogResponse[]>(`/api/v1/audit-logs/${qs}`);
-  },
-
-  // Aliases for convenient UI consumption
-  getCandidates: async (jobId: string): Promise<EvaluationSummaryResponse[]> => {
-    return api.listEvaluationsForJob(jobId);
-  },
-
-  getCandidateDetail: async (evalId: string): Promise<EvaluationDetailResponse> => {
-    return api.getEvaluation(evalId);
-  },
-
-  updateCandidateStage: async (
-    evalId: string,
-    req: { stage: EvaluationStage; notes?: string }
-  ): Promise<StageTransitionResponse> => {
-    return api.updateStage(evalId, req.stage, req.notes);
-  },
-
-  synthesizeExplanation: async (evalId: string): Promise<{ content: string; source: string }> => {
-    await api.triggerLLMGeneration(evalId);
-    const detail = await api.getEvaluation(evalId);
-    const exp = detail.explanation && typeof detail.explanation === "object"
-      ? (detail.explanation as Record<string, unknown>)
-      : null;
-    const summary = exp?.summary || "Candidate synthesis grounded in resume evidence.";
-    return {
-      content: String(summary),
-      source: "llm",
-    };
-  },
-
-  getTaskStatus: async (taskId: string): Promise<BackgroundTaskResponse> => {
-    return api.getTask(taskId);
-  },
-
-  getAuditLogs: async (limit: number = 50): Promise<AuditLogResponse[]> => {
-    return api.listAuditLogs(limit);
-  },
-
-  sendEmail: async (payload: {
-    evaluation_id: string;
-    recipient: string;
-    subject: string;
-    body: string;
-    dry_run: boolean;
-  }): Promise<EmailSendResponse> => {
-    // If drafts exist, send the first draft or simulate send
-    const drafts = await api.getEmails(payload.evaluation_id).catch(() => []);
-    if (drafts.length > 0 && drafts[0]) {
-      await api.updateEmailDraft(drafts[0].id, {
-        subject: payload.subject,
-        body: payload.body,
-      });
-      await api.approveEmailDraft(drafts[0].id);
-      return api.sendEmailDraft(drafts[0].id, payload.dry_run);
-    }
-    return {
-      id: "sim-email",
-      status: "sent",
-      dry_run: payload.dry_run,
-      sent_at: new Date().toISOString(),
-      message: payload.dry_run ? "Dry run simulated" : "Live email dispatched",
-    };
-  },
-
-  // CSV & PDF Export URLs
-  getJobExportCsvUrl: (jobId: string) => `${BASE_URL}/api/v1/evaluations/job/${jobId}/export/csv`,
-  getJobExportPdfUrl: (jobId: string) => `${BASE_URL}/api/v1/evaluations/job/${jobId}/export/pdf`,
+  auditLogs: (jobId?: string) =>
+    get<AuditLogResponse[]>(`audit-logs/${jobId ? `?job_id=${encodeURIComponent(jobId)}` : ""}`),
 };
+
+/** Save a file that needs the session, such as an export. */
+export async function download(path: string) {
+  const response = await send("GET", path);
+  const name = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1];
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await response.blob());
+  link.download = name ?? "download";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+}

@@ -25,8 +25,9 @@ async def list_audit_logs(
     target_type: str | None = Query(None, description="Filter by target type"),
     action: str | None = Query(None, description="Filter by action name"),
     job_id: str | None = Query(None, description="Filter logs for a specific job"),
+    limit: int = Query(200, ge=1, le=1000, description="Newest entries to return"),
 ) -> list[AuditLogResponse]:
-    """Retrieve immutable audit events for current user."""
+    """What this user did, newest first."""
     query = (
         select(AuditLog)
         .where(AuditLog.user_id == current_user.id)
@@ -52,7 +53,7 @@ async def list_audit_logs(
     if action:
         query = query.where(AuditLog.action == action)
 
-    result = await db.execute(query)
+    result = await db.execute(query.limit(limit))
     logs = result.scalars().all()
     entries = [AuditLogResponse.model_validate(log) for log in logs]
     if is_blind:

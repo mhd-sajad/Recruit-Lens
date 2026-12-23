@@ -138,6 +138,7 @@ class EvaluationSummaryResponse(BaseModel):
     missing_must_haves: list[str] = Field(default_factory=list)
     reason: str | None = None
     warnings: list[str] = Field(default_factory=list)
+    next_stages: list[str] = Field(default_factory=list)
 
 
 class PassageResponse(BaseModel):
@@ -229,7 +230,7 @@ class InterviewFeedbackCreate(BaseModel):
     recommendation: Literal["hire", "no_hire", "strong_hire", "mixed"]
     strengths: str = Field(default="", max_length=3000)
     concerns: str = Field(default="", max_length=3000)
-    notes: str = Field(default="", max_length=3000)
+    notes: str = Field(default="", max_length=10000)
 
 
 class InterviewFeedbackResponse(BaseModel):
