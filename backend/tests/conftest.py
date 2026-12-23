@@ -9,6 +9,7 @@ _tmp = tempfile.TemporaryDirectory(prefix="recruit-lens-tests-")
 os.environ["ENV_FILE"] = ""
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_tmp.name}/test.db"
 os.environ["DATA_DIR_NAME"] = _tmp.name
+os.environ["LLM_PROVIDER"] = "off"
 
 import pytest  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402

@@ -237,10 +237,9 @@ async def test_ci_smoke_ingestion_ranking_order_and_leak_defense(
             f"Partial candidate verified experience must be non-zero, got {partial_eval['years_experience']}"
         )
 
-        # 9. Non-Resume / Invoice Rejection Check: Document gate must reject or abstain
-        assert unrelated_eval["tier"] in ("Abstain", "Reject"), (
-            f"Invoice must be tiered as Abstain or Reject, got {unrelated_eval['tier']}"
-        )
+        # 9. Non-Resume / Invoice Rejection Check: it is set aside for a person
+        assert unrelated_eval["tier"] == "Needs review"
+        assert strong_eval["tier"] == "Strong"
 
         # 10. Strict Mock String Leak Defense:
         # None of the evaluation records should leak hardcoded placeholder strings

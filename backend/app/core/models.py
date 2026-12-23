@@ -1,6 +1,6 @@
 """Data models for resume parsing, extraction, and ingestion."""
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -58,13 +58,3 @@ class ResumeParseResult(BaseModel):
     experiences: list[WorkExperienceEntry]
     educations: list[EducationEntry]
     skills: list[str]
-
-
-class ResumeChunk(BaseModel):
-    """Section-aware chunk extracted from parsed resume for retrieval."""
-
-    chunk_id: str
-    resume_id: str
-    section: str
-    text: str
-    metadata: dict[str, Any] = Field(default_factory=dict)

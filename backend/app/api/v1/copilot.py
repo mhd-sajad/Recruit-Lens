@@ -1,19 +1,19 @@
-"""
-Copilot API route for on-demand grounded candidate Q&A.
-"""
+"""Questions about one candidate, answered only from that candidate's resume."""
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from app.api.v1.schemas import CopilotQueryRequest, CopilotQueryResponse
+from app.api.v1.schemas import CopilotCitation, CopilotQueryRequest, CopilotQueryResponse
 from app.auth.dependencies import Blind, get_current_user
-from app.db.models import User
+from app.core.privacy import blind
+from app.core.screening import ask_about
+from app.db.models import Evaluation, User
 from app.db.session import get_db
-from app.llm.copilot import answer_copilot_query
-from app.logging import get_logger
+from app.llm.writer import dump
 
 router = APIRouter(prefix="/copilot", tags=["copilot"])
-logger = get_logger("api.copilot")
 
 
 @router.post("/query", response_model=CopilotQueryResponse)
@@ -23,22 +23,22 @@ async def query_copilot(
     db: AsyncSession = Depends(get_db),
     is_blind: Blind = False,
 ) -> CopilotQueryResponse:
-    """
-    Execute grounded Q&A over candidate resume evidence.
-    Returns citations, critic verification status, and enforces 'not found' safety.
-    """
-    if not payload.candidate_id and not payload.evaluation_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Either candidate_id or evaluation_id must be provided.",
-        )
-
-    response = await answer_copilot_query(
-        query=payload.query,
-        evaluation_id=payload.evaluation_id,
-        candidate_id=payload.candidate_id,
-        user_id=current_user.id,
-        db=db,
-        blind_mode=payload.blind_mode or is_blind,
+    """Checked statements with the passages they came from, or found=false."""
+    evaluation = await db.scalar(
+        select(Evaluation)
+        .options(selectinload(Evaluation.resume))
+        .where(Evaluation.id == payload.evaluation_id, Evaluation.user_id == current_user.id)
     )
-    return response
+    if evaluation is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate not found")
+    statements, passages, source, pii = await ask_about(
+        db, evaluation, current_user, payload.question
+    )
+    await db.commit()  # keeps the count of AI tokens used today
+    response = CopilotQueryResponse(
+        found=bool(passages),
+        statements=dump(statements),
+        citations=[CopilotCitation(id=p.id, section=p.section, text=p.text) for p in passages],
+        source=source,
+    )
+    return CopilotQueryResponse(**blind(response.model_dump(), pii)) if is_blind else response

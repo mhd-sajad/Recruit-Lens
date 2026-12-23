@@ -5,7 +5,6 @@
 4. CSV export neutralizes formula injection
 5. hard delete removes files and database rows
 6. candidate data export portability
-7. what-if counterfactual sensitivity simulation
 8. SSE task progress and cancellation
 9. upload limits and magic-byte check
 10. login throttling and refresh token reuse detection
@@ -94,7 +93,7 @@ async def test_isolation_per_endpoint_returns_404_not_403() -> None:
             job_id=job_a.id,
             resume_id=resume_a.id,
             total_score=0.85,
-            tier="FastTrack",
+            tier="Strong",
             confidence=0.9,
             stage="screened",
             breakdown_json={"skills": {"score": 0.85}},
@@ -256,7 +255,7 @@ async def test_illegal_and_legal_state_transitions_including_post_interview() ->
             job_id=job.id,
             resume_id=resume.id,
             total_score=0.91,
-            tier="FastTrack",
+            tier="Strong",
             confidence=0.95,
             stage="screened",
             evidence_hash="ev_state",
@@ -392,7 +391,7 @@ async def test_email_workflow_gates_cap_and_audit() -> None:
             job_id=job.id,
             resume_id=resume.id,
             total_score=0.82,
-            tier="Review",
+            tier="Partial",
             confidence=0.9,
             stage="screened",
             evidence_hash="ev_email",
@@ -596,7 +595,7 @@ async def test_hard_delete_removes_files_and_database_rows(tmp_path: Path) -> No
             job_id=job.id,
             resume_id=resume.id,
             total_score=0.88,
-            tier="FastTrack",
+            tier="Strong",
             confidence=0.95,
             stage="screened",
             evidence_hash="ev_gdpr",
@@ -654,7 +653,7 @@ async def test_candidate_data_export_portability() -> None:
             job_id=job.id,
             resume_id=resume.id,
             total_score=0.79,
-            tier="Review",
+            tier="Partial",
             confidence=0.92,
             stage="screened",
             breakdown_json={"skills": {"score": 0.8}, "experience": {"score": 0.75}},
@@ -682,82 +681,9 @@ async def test_candidate_data_export_portability() -> None:
         data = res.json()
         assert data["candidate_id"] == eval_id
         assert data["total_score"] == 0.79
-        assert data["tier"] == "Review"
+        assert data["tier"] == "Partial"
         assert len(data["feedback"]) == 1
         assert data["feedback"][0]["interviewer"] == "Lead DevOps"
-
-
-@pytest.mark.asyncio
-async def test_what_if_counterfactual_simulation() -> None:
-    """Verify what-if sensitivity recalculation simulates new score and tier without modifying DB."""
-    await init_db()
-
-    user = await create_test_user("whatif_user@recruitlens.local")
-    token = create_access_token({"sub": user.id, "role": user.role})
-    auth = {"Authorization": f"Bearer {token}"}
-
-    async with AsyncSessionLocal() as db:
-        job = Job(user_id=user.id, title="ML Engineer", raw_text="PyTorch", status="active")
-        db.add(job)
-        await db.flush()
-
-        resume = Resume(
-            user_id=user.id,
-            job_id=job.id,
-            filename="ml_cand.pdf",
-            storage_path="path/ml.pdf",
-            file_hash="hash_whatif",
-            status="scored",
-        )
-        db.add(resume)
-        await db.flush()
-
-        ev = Evaluation(
-            user_id=user.id,
-            job_id=job.id,
-            resume_id=resume.id,
-            total_score=0.45,
-            tier="Reject",
-            confidence=0.9,
-            stage="screened",
-            breakdown_json={
-                "skills": {"score": 0.95},
-                "experience": {"score": 0.20},
-                "education": {"score": 0.10},
-                "semantic": {"score": 0.30},
-            },
-            evidence_hash="ev_whatif",
-        )
-        db.add(ev)
-        await db.commit()
-        eval_id = ev.id
-
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        # Simulate heavy weight on skills (0.9 skills) -> should elevate score into FastTrack
-        res = await client.post(
-            f"/api/v1/evaluations/{eval_id}/what-if",
-            headers=auth,
-            json={
-                "weights": {
-                    "skills": 0.90,
-                    "experience": 0.05,
-                    "education": 0.025,
-                    "semantic": 0.025,
-                }
-            },
-        )
-        assert res.status_code == 200
-        data = res.json()
-        assert data["original_score"] == 0.45
-        assert data["original_tier"] == "Reject"
-        assert data["new_score"] > 0.75
-        assert data["new_tier"] == "FastTrack"
-        assert data["score_delta"] > 0.0
-
-        # Verify DB evaluation was NOT changed
-        res_db = await client.get(f"/api/v1/evaluations/{eval_id}", headers=auth)
-        assert res_db.status_code == 200
-        assert res_db.json()["total_score"] == 0.45
 
 
 @pytest.mark.asyncio
@@ -1004,7 +930,7 @@ async def test_evaluations_filter_and_export_pdf() -> None:
             job_id=job.id,
             resume_id=resume.id,
             total_score=0.92,
-            tier="FastTrack",
+            tier="Strong",
             confidence=0.96,
             stage="shortlisted",
             breakdown_json={"skills": {"score": 0.95}},
@@ -1017,7 +943,7 @@ async def test_evaluations_filter_and_export_pdf() -> None:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # Filter matching
         res = await client.get(
-            f"/api/v1/evaluations/job/{job_id}?tier=FastTrack&stage=shortlisted",
+            f"/api/v1/evaluations/job/{job_id}?tier=Strong&stage=shortlisted",
             headers=auth,
         )
         assert res.status_code == 200
@@ -1025,7 +951,7 @@ async def test_evaluations_filter_and_export_pdf() -> None:
 
         # Filter not matching
         res_empty = await client.get(
-            f"/api/v1/evaluations/job/{job_id}?tier=Reject",
+            f"/api/v1/evaluations/job/{job_id}?tier=Needs+review",
             headers=auth,
         )
         assert res_empty.status_code == 200
@@ -1153,13 +1079,12 @@ async def test_evaluations_detail_emails_and_transitions_coverage() -> None:
             job_id=job.id,
             resume_id=resume.id,
             total_score=0.75,
-            tier="Review",
+            tier="Partial",
             confidence=0.88,
             stage="screened",
             breakdown_json={"skills": {"score": 0.75}},
             explanation_json={"sentences": ["Good candidate."]},
             interview_questions_json={"questions": ["Explain bug lifecycle"]},
-            email_drafts_json={},
             evidence_hash="ev_qa",
         )
         db.add(ev)
@@ -1216,87 +1141,9 @@ async def test_evaluations_detail_emails_and_transitions_coverage() -> None:
         assert res.status_code == 200
         assert res.json()["to_stage"] == "screened"
 
-        # 4. What-if without weights provided (default weights)
-        res_wi_def = await client.post(
-            f"/api/v1/evaluations/{eval_id}/what-if", headers=auth, json={}
-        )
-        assert res_wi_def.status_code == 200
-        assert "new_score" in res_wi_def.json()
-
         # 5. Normal DELETE candidate evaluation (204)
         res_del = await client.delete(f"/api/v1/evaluations/{eval_id}", headers=auth)
         assert res_del.status_code == 204
-
-
-@pytest.mark.asyncio
-async def test_evaluations_trigger_llm_and_limits(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify on-demand LLM generation trigger, token budget cap, and failure handling."""
-    await init_db()
-
-    user = await create_test_user("llm_trig_user@recruitlens.local")
-    token = create_access_token({"sub": user.id, "role": user.role})
-    auth = {"Authorization": f"Bearer {token}"}
-
-    async with AsyncSessionLocal() as db:
-        job = Job(user_id=user.id, title="LLM Job", raw_text="LLM", status="active")
-        db.add(job)
-        await db.flush()
-
-        resume = Resume(
-            user_id=user.id,
-            job_id=job.id,
-            filename="llm_cand.pdf",
-            storage_path="path/llm.pdf",
-            file_hash="hash_llm",
-            status="scored",
-        )
-        db.add(resume)
-        await db.flush()
-
-        ev = Evaluation(
-            user_id=user.id,
-            job_id=job.id,
-            resume_id=resume.id,
-            total_score=0.8,
-            tier="FastTrack",
-            confidence=0.9,
-            stage="screened",
-            evidence_hash="ev_llm",
-        )
-        db.add(ev)
-        await db.commit()
-        eval_id = ev.id
-
-    async def mock_success(evaluation_id: str) -> bool:
-        return True
-
-    async def mock_fail(evaluation_id: str) -> bool:
-        return False
-
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        # 1. Success path
-        monkeypatch.setattr("app.api.v1.evaluations.generate_on_demand_llm_text", mock_success)
-        res_succ = await client.post(f"/api/v1/evaluations/{eval_id}/generate-llm", headers=auth)
-        assert res_succ.status_code == 200
-        assert res_succ.json()["status"] == "success"
-
-        # 2. Failure path (500)
-        monkeypatch.setattr("app.api.v1.evaluations.generate_on_demand_llm_text", mock_fail)
-        res_fail = await client.post(f"/api/v1/evaluations/{eval_id}/generate-llm", headers=auth)
-        assert res_fail.status_code == 500
-
-        # 3. Token budget exceeded (429)
-        async with AsyncSessionLocal() as db:
-            from sqlalchemy import select
-
-            u_res = await db.execute(select(User).where(User.id == user.id))
-            u = u_res.scalar_one()
-            u.daily_token_usage = settings.DAILY_TOKEN_BUDGET + 100
-            await db.commit()
-
-        res_budget = await client.post(f"/api/v1/evaluations/{eval_id}/generate-llm", headers=auth)
-        assert res_budget.status_code == 429
-        assert "token budget exceeded" in res_budget.json()["detail"].lower()
 
 
 @pytest.mark.asyncio
@@ -1725,7 +1572,7 @@ async def test_evaluations_router_queries_drafts_and_pdf() -> None:
             job_id=job.id,
             resume_id=resume.id,
             total_score=0.92,
-            tier="FastTrack",
+            tier="Strong",
             confidence=0.88,
             stage="shortlisted",
             evidence_hash="evidence_hash_sre_sample",
@@ -1736,15 +1583,6 @@ async def test_evaluations_router_queries_drafts_and_pdf() -> None:
             explanation_type="rule_based",
             interview_questions_json={
                 "questions": [{"question": "How do you handle k8s etcd split-brain?"}]
-            },
-            email_drafts_json={
-                "drafts": [
-                    {
-                        "type": "shortlist",
-                        "subject": "Interview Invitation",
-                        "body": "We would like to invite you...",
-                    }
-                ]
             },
         )
         db.add(evaluation)
@@ -1794,12 +1632,12 @@ async def test_evaluations_router_queries_drafts_and_pdf() -> None:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # 1. List evaluations with tier & stage query filters
         res_list = await client.get(
-            f"/api/v1/evaluations/job/{job_id}?tier=FastTrack&stage=shortlisted", headers=auth
+            f"/api/v1/evaluations/job/{job_id}?tier=Strong&stage=shortlisted", headers=auth
         )
         assert res_list.status_code == 200
         items = res_list.json()
         assert len(items) == 1
-        assert items[0]["tier"] == "FastTrack"
+        assert items[0]["tier"] == "Strong"
         assert items[0]["stage"] == "shortlisted"
 
         # List evaluations for non-existent job -> 404
@@ -1917,7 +1755,7 @@ async def test_pipeline_analytics_and_settings_endpoints() -> None:
             job_id=job.id,
             resume_id=resume.id,
             total_score=0.88,
-            tier="FastTrack",
+            tier="Strong",
             confidence=0.95,
             stage="screened",
             evidence_hash="hash_analytics_ev",
@@ -1934,7 +1772,7 @@ async def test_pipeline_analytics_and_settings_endpoints() -> None:
         assert an_data["total_candidates"] >= 1
         assert "stage_counts" in an_data
         assert "tier_counts" in an_data
-        assert an_data["tier_counts"]["FastTrack"] >= 1
+        assert an_data["tier_counts"]["Strong"] >= 1
 
         # 2. Pipeline analytics with job_id filter
         res_job_analytics = await client.get(

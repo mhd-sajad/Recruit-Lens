@@ -163,13 +163,12 @@ async def test_recruiter_decision_workflow_state_machine_and_audit() -> None:
                 job_id=job.id,
                 resume_id=resume.id,
                 total_score=0.88,
-                tier="FastTrack",
+                tier="Strong",
                 confidence=0.95,
                 stage="screened",
                 breakdown_json={"matched_skills": ["Python", "React"]},
                 explanation_json={"sentences": ["Strong candidate [c_01]."]},
                 interview_questions_json={"questions": []},
-                email_drafts_json={},
                 evidence_hash="evhash123",
             )
             db.add(evaluation)
@@ -195,15 +194,6 @@ async def test_recruiter_decision_workflow_state_machine_and_audit() -> None:
         )
         assert res_invalid.status_code == 400
         assert "invalid transition" in str(res_invalid.json()).lower()
-
-        # 3. What-if sensitivity recalculation
-        res_whatif = await client.post(
-            f"/api/v1/evaluations/{eval_id}/what-if",
-            json={"weights": {"skills": 0.8, "experience": 0.1, "education": 0.1}},
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        assert res_whatif.status_code == 200
-        assert "new_score" in res_whatif.json()
 
         # 4. CSV Export with formula injection protection
         res_csv = await client.get(

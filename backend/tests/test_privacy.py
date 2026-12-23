@@ -23,7 +23,7 @@ from app.db.models import (
     User,
 )
 from app.db.session import AsyncSessionLocal
-from app.llm.provider import LLMCache, LLMResponse
+from app.llm.provider import LLMCache
 
 RESUME = """Zofia Brzęczyk
 Senior Backend Engineer
@@ -68,13 +68,12 @@ async def _candidate(user_id: str, job_id: str, path: str) -> str:
             job_id=job_id,
             resume_id=resume.id,
             total_score=0.8,
-            tier="Interview",
+            tier="Partial",
             stage="shortlisted",
             evidence_hash="e",
             breakdown_json={"note": "Zofia"},
             explanation_json=said,
             interview_questions_json={"questions": ["Zofia, tell me about Acme"]},
-            email_drafts_json={"invite": {"body": "Dear Zofia Brzęczyk"}},
         )
         db.add(ev)
         await db.flush()
@@ -142,7 +141,7 @@ async def test_erasing_leaves_nothing(async_client: AsyncClient, whole_job: bool
     job_id = await _job(user_id)
     ev_id = await _candidate(user_id, job_id, f"{job_id}/a.pdf")
     cache = LLMCache()
-    cache.set("m", "s", "p", 0.0, LLMResponse("Zofia is strong"))
+    cache.set("key", "Zofia is strong")
 
     url = f"/api/v1/jobs/{job_id}" if whole_job else f"/api/v1/evaluations/{ev_id}"
     assert (await async_client.delete(url, headers=auth)).status_code == 204
@@ -154,7 +153,7 @@ async def test_erasing_leaves_nothing(async_client: AsyncClient, whole_job: bool
             assert await db.scalar(select(func.count()).select_from(model)) == 0
     with pytest.raises(FileNotFoundError):
         await get_storage_backend().get_file(f"{job_id}/a.pdf")
-    assert cache.get("m", "s", "p", 0.0) is None
+    assert cache.get("key") is None
 
 
 async def test_erasing_a_duplicate_keeps_the_other_file(async_client: AsyncClient) -> None:

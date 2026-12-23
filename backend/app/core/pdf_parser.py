@@ -16,6 +16,8 @@ from app.core.models import ContactPII, ResumeParseResult
 
 logger = logging.getLogger(__name__)
 
+LayoutType = Literal["single_column", "multi_column", "unknown"]
+
 # Canonical Section Header Patterns
 SECTION_HEADERS: dict[str, list[str]] = {
     "summary": [
@@ -104,15 +106,9 @@ PHONE_REGEX = re.compile(
 LINK_REGEX = re.compile(r"https?://(?:www\.)?[a-zA-Z0-9./\-_]+")
 
 
-def parse_resume(resume_path: str | Path, resume_id: str | None = None) -> ResumeParseResult:
-    """Parse a PDF or Word resume into structured sections, PII, and clean scoring text."""
-    path = Path(resume_path)
-    if not path.is_file():
-        raise FileNotFoundError(f"Resume file does not exist at '{resume_path}'")
-
-    rid = resume_id or path.stem
-
-    layout_type: Literal["single_column", "multi_column", "unknown"] = "unknown"
+def read_resume(path: Path) -> tuple[str, int, LayoutType]:
+    """Text of a PDF or Word file, its number of pages and its layout."""
+    layout_type: LayoutType = "unknown"
     if path.suffix.lower() == ".docx":
         extracted_text = extract_docx_text(path)
         # Word files do not store a page count; a full page of text is about 3,000 characters.
@@ -128,8 +124,25 @@ def parse_resume(resume_path: str | Path, resume_id: str | None = None) -> Resum
 
     cleaned_text = ftfy.fix_text(extracted_text.strip())
     cleaned_text = cleaned_text.replace("\u200b", "").replace("ï¼", " - ")
-    raw_text = cleaned_text
+    return cleaned_text, page_count, layout_type
 
+
+def parse_resume(resume_path: str | Path, resume_id: str | None = None) -> ResumeParseResult:
+    """Parse a PDF or Word resume into structured sections, PII, and clean scoring text."""
+    path = Path(resume_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"Resume file does not exist at '{resume_path}'")
+
+    rid = resume_id or path.stem
+
+    raw_text, page_count, layout_type = read_resume(path)
+    return parse_text(raw_text, page_count, rid, layout_type)
+
+
+def parse_text(
+    raw_text: str, page_count: int, rid: str, layout_type: LayoutType = "unknown"
+) -> ResumeParseResult:
+    """Understand resume text that was read from a file now or saved earlier."""
     # 3. Resume Gate Evaluation (rule-based, no LLM)
     is_resume, gate_confidence, gate_signals = evaluate_resume_gate(raw_text, page_count)
 
@@ -437,7 +450,7 @@ def extract_and_isolate_pii(text: str) -> tuple[ContactPII, str]:
     return pii, sanitized
 
 
-def _section_for(line: str) -> str | None:
+def section_for(line: str) -> str | None:
     """Name of the section this line introduces, if it is a section header."""
     header = re.sub(r"[:\-_|•*]", "", line.strip().lower()).strip()
     if len(header) >= 45:
@@ -456,7 +469,7 @@ def split_contact_block(text: str) -> tuple[str, str]:
         if not line.strip():
             continue
         has_contact = EMAIL_REGEX.search(line) or PHONE_REGEX.search(line)
-        if _section_for(line) or seen == 8 or (len(line.split()) > 8 and not has_contact):
+        if section_for(line) or seen == 8 or (len(line.split()) > 8 and not has_contact):
             return "\n".join(lines[:i]), "\n".join(lines[i:])
         seen += 1
     return text, ""
@@ -468,7 +481,7 @@ def segment_sections(text: str) -> dict[str, str]:
     current_section = "summary"
 
     for line in text.split("\n"):
-        section = _section_for(line)
+        section = section_for(line)
         if section:
             current_section = section
         else:

@@ -126,10 +126,15 @@ async def test_saved_requirements_are_the_ones_scored(async_client: AsyncClient)
     assert done.status_code == 202
     async with AsyncSessionLocal() as db:
         evaluation = (await db.scalars(select(Evaluation))).one()
-    skills = evaluation.breakdown_json["skills"]
-    assert sorted(skills["matched_must"]) == ["AWS or Terraform", "Python"]
-    assert skills["missing_must"] == [] and skills["matched_nice"] == ["Excel"]
-    assert evaluation.breakdown_json["experience"]["required_years"] == 4
+    found = {r["name"]: r["status"] for r in evaluation.breakdown_json["requirements"]}
+    assert list(found) == [
+        "Python",
+        "AWS or Terraform",
+        "Excel",
+        "4+ years of experience",
+        "Bachelor's degree or higher",
+    ]
+    assert found["Python"] == found["AWS or Terraform"] == found["Excel"] == "met"
 
 
 async def test_unusable_and_repeated_files_are_reported(async_client: AsyncClient) -> None:

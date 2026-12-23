@@ -1081,6 +1081,31 @@ older entry above, this log is right.
 - **Known limits:** Fixed rules can still misread unusual wording, which is why the recruiter confirms the list. Scans are reported, not read. Changing requirements does not re-score earlier candidates until checkpoint 4. Old `.doc` files are refused.
 - **Alternatives rejected:** Asking a language model to read requirements (slower, can invent, and this is a closed list); reading scans with OCR (a large extra install for few files).
 
+### Checkpoint 4: One screening service and real search
+* **What it is**: `core/screening.py` is the only code that produces a result. `core/passages.py` cuts a resume into passages, and `core/retrieval.py` searches them.
+* **Why it exists**: The batch, the what-if tool, the questions box and the writer each had their own way of reading a resume, and passage numbers differed between them. A citation could open the wrong text.
+* **How it works**: A resume is cut into passages of about 80 words that never cross a section and leave out the contact lines. Each passage keeps its exact start and end in the saved text, and its number never changes. Search combines keywords (BM25) with meaning (a small local model) inside one resume, in memory. A result carries a fingerprint of the resume, the job requirements and the rule version. A batch only repeats work whose fingerprint changed, and it keeps the stage, notes, decisions and emails. Changing what a job asks for starts a new check by itself.
+* **How it helps**: Every quote opens at the right place, one candidate's text can never show up for another, and a stopped batch can be started again without duplicates.
+* **Known limits**: The search cut-off was set by hand. Checkpoint 10 measures it.
+* **Alternatives rejected**: Chroma. One resume has about 14 passages, so a database server adds upkeep and a second copy of personal data to erase, and is no faster. It would earn its place if you wanted to search across thousands of resumes at once.
+
+### Checkpoint 5: Requirement checklist and one scoring rule
+* **What it is**: `core/scoring.py` checks a resume against each thing the job asks for and answers met, partly, not found or unclear, with a quote.
+* **Why it exists**: There were several scores that disagreed, and a candidate without a must-have could still be a strong fit.
+* **How it works**: Must-haves are worth 60 points, experience 20, education 10 and nice-to-haves 10. Groups the job does not use are left out and the rest is scaled to 100. The points in the list always add up to the score. "No experience with Kubernetes" is not evidence of Kubernetes. A skill that is only implied, or a sentence that is only similar, counts as partly met and asks a person to check. Dates that cannot be read are "unclear", never zero years. The labels are Strong, Partial, Limited evidence and Needs review.
+* **How it helps**: HR can see why a score is what it is and correct it. Strong is impossible while a required item is missing. The app never says reject, because that is a person's decision.
+* **Known limits**: The point shares and limits are judgement until they are measured in checkpoint 10. Skills outside the skill list are found only when the same words appear or the meaning is close.
+* **Alternatives rejected**: Letting a language model give the score. It is slower, changes between runs and cannot be explained to a candidate.
+
+### Checkpoint 6: Writing that must match the resume
+* **What it is**: `llm/writer.py` writes the summary, the interview questions and answers about one candidate. `llm/provider.py` talks to the model.
+* **Why it exists**: The old checker let sentences such as "lacks Python" through, the answers box always reported that its answer was checked, and template text could look like AI text.
+* **How it works**: Everything starts from passages found in that resume. Names, contact details and hidden instructions are removed first. The model must answer in a fixed form that only allows real passage numbers. Each sentence is then compared with the passage it cites: numbers, skills, names, wording and meaning must match, and it may not judge the candidate. Sentences that fail are dropped. If too little is left, or no model answers, the app uses its own templates and labels them "template". What is missing is always written from the checklist, never by a model. AI text is written only when a person asks for it.
+* **How it helps**: HR can trust that a sentence has a source, and the app works fully without any AI model.
+* **Privacy**: The default is Ollama on your own computer. Groq is used only with `LLM_PROVIDER=groq` and a key. Its daily allowance starts again each day at midnight UTC.
+* **Known limits**: The small local model needs 15 to 100 seconds per request on a normal processor. The checks compare words and meaning, so a cleverly twisted sentence could still pass. That is why the passage is always shown next to it.
+* **Alternatives rejected**: A second model that judges the first. It doubles the wait, and its verdict cannot be tested.
+
 ---
 
 ## 5. Five-Minute Interactive Demo Script & Technical Presentation Guide

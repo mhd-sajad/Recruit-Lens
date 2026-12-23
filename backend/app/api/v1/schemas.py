@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.llm.schemas import CopilotCitation, CopilotQueryRequest, CopilotQueryResponse
+from app.core.scoring import Kind, RequirementResult, Status
 
 Skill = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
@@ -115,8 +115,7 @@ class EvaluationSummaryResponse(BaseModel):
     must_have_coverage: str | None = None
     matched_skills: list[str] = Field(default_factory=list)
     missing_must_haves: list[str] = Field(default_factory=list)
-    override_reason: str | None = None
-    rejection_reason: str | None = None
+    reason: str | None = None
     warnings: list[str] = Field(default_factory=list)
 
 
@@ -138,13 +137,11 @@ class EvaluationDetailResponse(BaseModel):
     explanation: dict[str, Any]
     explanation_type: str
     interview_questions: dict[str, Any]
-    email_drafts: dict[str, Any]
     evidence_hash: str
     llm_generated: bool
     created_at: datetime
     updated_at: datetime
-    override_reason: str | None = None
-    rejection_reason: str | None = None
+    warnings: list[str] = Field(default_factory=list)
     raw_text: str = ""
     citations: list[dict[str, Any]] = Field(default_factory=list)
 
@@ -236,21 +233,20 @@ class EmailSendResponse(BaseModel):
 
 
 class WhatIfRequest(BaseModel):
-    """What-if sensitivity simulation request."""
+    """Other weights per kind of requirement, or other answers per requirement name."""
 
-    weights: dict[str, float] | None = None
-    min_years_experience: float | None = None
+    group_weights: dict[Kind, Annotated[float, Field(ge=0, le=1)]] = Field(default_factory=dict)
+    statuses: dict[str, Status] = Field(default_factory=dict)
 
 
 class WhatIfResponse(BaseModel):
-    """What-if calculation result without mutating database."""
+    """The score worked out again. Nothing is saved."""
 
     original_score: float
     new_score: float
     original_tier: str
     new_tier: str
-    score_delta: float
-    breakdown: dict[str, Any]
+    requirements: list[RequirementResult]
 
 
 class AuditLogResponse(BaseModel):
@@ -314,8 +310,23 @@ class UserSettingsUpdate(BaseModel):
     export_anonymized: bool | None = None
 
 
-__all__ = [
-    "CopilotCitation",
-    "CopilotQueryRequest",
-    "CopilotQueryResponse",
-]
+class CopilotQueryRequest(BaseModel):
+    """A question about one candidate."""
+
+    evaluation_id: str = Field(min_length=1, max_length=64)
+    question: str = Field(min_length=3, max_length=500)
+
+
+class CopilotCitation(BaseModel):
+    id: str
+    section: str
+    text: str
+
+
+class CopilotQueryResponse(BaseModel):
+    """Checked statements, and the passages they came from. No passages means not found."""
+
+    found: bool
+    statements: list[dict[str, Any]]
+    citations: list[CopilotCitation]
+    source: Literal["llm", "template"]

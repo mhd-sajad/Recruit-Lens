@@ -1,193 +1,313 @@
-"""
-Scoring Engine: Explainable Candidate Scoring Models
+"""The one scoring rule. It checks a resume against each requirement and adds up the points.
 
-WeightedBaselineScorer: Deterministic, transparent linear combination with missing-data
-   reweighting and exact additive feature attributions.
-
-Core Principle: Scoring NEVER uses an LLM. Zero hallucinations; strict deterministic grounding.
+No AI model writes or changes a score. Every requirement that counts as met or partly met carries
+the exact place in the resume that shows it, and the points in the list add up to the score.
 """
 
-import logging
+import re
 from typing import Literal
 
-import numpy as np
 from pydantic import BaseModel, Field
 
-from app.core.features import CandidateFeatureVector
+from app.core.degrees import degree_ranks
+from app.core.experience_extractor import calculate_total_experience_years
+from app.core.jd_requirements import EDUCATION_NAMES, YEARS, JobRequirements
+from app.core.models import ResumeParseResult
+from app.core.passages import Passage, quote_around, units
+from app.core.retrieval import ResumeSearch
+from app.core.taxonomy import SkillTaxonomy
 
-logger = logging.getLogger(__name__)
+Kind = Literal["must_have", "nice_to_have", "experience", "education"]
+Status = Literal["met", "partly", "not_found", "unclear"]
+Label = Literal["Strong", "Partial", "Limited evidence", "Needs review"]
 
-# Default baseline weights for normalized features
-DEFAULT_BASELINE_WEIGHTS: dict[str, float] = {
-    "must_have_coverage": 0.35,
-    "nice_to_have_coverage": 0.12,
-    "title_match": 0.15,
-    "dense_similarity": 0.12,
-    "education_match": 0.08,
-    "years_gap_norm": 0.08,
-    "skill_recency": 0.06,
-    "seniority_gap_norm": 0.04,
+# Share of the score for each group. Groups the job does not use are left out of the total.
+# shortcut: set by judgement, tune against labelled pairs in checkpoint 10.
+GROUP_WEIGHTS: dict[Kind, float] = {
+    "must_have": 0.60,
+    "nice_to_have": 0.10,
+    "experience": 0.20,
+    "education": 0.10,
 }
+STRONG_SCORE = 75.0
+PARTIAL_SCORE = 40.0
+MIN_PARSE_CONFIDENCE = 0.50
+RELATED_SIMILARITY = 0.50
+
+NEGATED = re.compile(
+    r"\b(?:no|not|never|without|lacks?|lacking|unfamiliar)\b[^.;\n]{0,40}$", re.IGNORECASE
+)
+DATE_RANGE = re.compile(
+    r"\b(?:19|20)\d\d\b.{0,15}?(?:-|–|—|\bto\b).{0,15}?(?:\b(?:19|20)\d\d\b|present|current|now|date)",
+    re.IGNORECASE,
+)
 
 
-class FeatureContribution(BaseModel):
-    """Explainable additive contribution of a single feature to the final score."""
+class Evidence(BaseModel):
+    """An exact place in the saved resume text."""
 
-    feature_name: str
-    feature_value: float
-    contribution: float
-    percentage_of_score: float
-    is_missing: bool = False
-
-
-class CandidateScoreResult(BaseModel):
-    """Structured scoring output with complete explainability provenance."""
-
-    resume_id: str
-    job_id: str | None = None
-    final_score: float = Field(ge=0.0, le=1.0)
-    model_name: Literal["weighted_baseline"]
-    feature_contributions: list[FeatureContribution] = Field(default_factory=list)
-    base_value: float = 0.0
-    overall_confidence: float = Field(ge=0.0, le=1.0, default=1.0)
-    data_missing_warnings: list[str] = Field(default_factory=list)
+    passage_id: str
+    section: str
+    quote: str
+    start: int
+    end: int
 
 
-def normalize_years_gap(gap: float) -> float:
-    """Normalize years gap from [-5.0, +5.0] to [0.0, 1.0]."""
-    # -5 years or worse -> 0.0; +5 years or more -> 1.0; 0 years -> 0.5
-    return float(np.clip((gap + 5.0) / 10.0, 0.0, 1.0))
+class RequirementResult(BaseModel):
+    kind: Kind
+    name: str
+    status: Status
+    detail: str
+    credit: float = Field(ge=0, le=1)
+    weight: float = 1.0
+    points: float = 0.0
+    max_points: float = 0.0
+    evidence: list[Evidence] = Field(default_factory=list)
 
 
-def normalize_seniority_gap(gap: float) -> float:
-    """Normalize seniority gap from [-2.0, +2.0] to [0.0, 1.0]."""
-    return float(np.clip((gap + 2.0) / 4.0, 0.0, 1.0))
+class Screening(BaseModel):
+    score: float  # 0 to 100, the sum of the points
+    label: Label
+    reason: str
+    requirements: list[RequirementResult]
+    years: float | None = None
 
 
-class WeightedBaselineScorer:
-    """
-    Transparent, explainable linear scorer.
-    Dynamically reweights present features when data is missing rather than
-    silently penalizing candidates with 0.
-    """
+class _Resume:
+    """A parsed resume with everything needed to look for evidence in it."""
 
-    def __init__(self, weights: dict[str, float] | None = None) -> None:
-        if weights and any(k in DEFAULT_BASELINE_WEIGHTS for k in weights):
-            self.weights = {
-                k: float(v) for k, v in weights.items() if k in DEFAULT_BASELINE_WEIGHTS
-            }
-        elif weights and any(
-            k in ("skills", "experience", "education", "semantic") for k in weights
-        ):
-            w_sk = float(weights.get("skills", 0.4))
-            w_exp = float(weights.get("experience", 0.3))
-            w_edu = float(weights.get("education", 0.15))
-            w_sem = float(weights.get("semantic", 0.15))
-            self.weights = {
-                "must_have_coverage": w_sk * 0.8,
-                "nice_to_have_coverage": w_sk * 0.2,
-                "years_gap_norm": w_exp * 0.6,
-                "title_match": w_exp * 0.25,
-                "seniority_gap_norm": w_exp * 0.15,
-                "education_match": w_edu,
-                "dense_similarity": w_sem * 0.7,
-                "skill_recency": w_sem * 0.3,
-            }
-        else:
-            self.weights = dict(DEFAULT_BASELINE_WEIGHTS)
-
-        total_w = sum(self.weights.values()) or 1.0
-        # Ensure weights normalize to 1.0
-        self.weights = {k: v / total_w for k, v in self.weights.items()}
-
-    def score(self, features: CandidateFeatureVector) -> CandidateScoreResult:
-        """Compute score with exact additive feature contributions."""
-        raw_vals: dict[str, float] = {
-            "must_have_coverage": features.must_have_coverage.get_clamped_value(),
-            "nice_to_have_coverage": features.nice_to_have_coverage.get_clamped_value(),
-            "title_match": features.title_match.get_clamped_value(),
-            "dense_similarity": features.dense_similarity.get_clamped_value(),
-            "education_match": features.education_match.get_clamped_value(),
-            "years_gap_norm": normalize_years_gap(features.years_gap.get_clamped_value()),
-            "skill_recency": features.skill_recency.get_clamped_value(),
-            "seniority_gap_norm": normalize_seniority_gap(
-                features.seniority_gap.get_clamped_value()
-            ),
-        }
-
-        missing_flags: dict[str, bool] = {
-            "must_have_coverage": features.must_have_coverage.is_missing,
-            "nice_to_have_coverage": features.nice_to_have_coverage.is_missing,
-            "title_match": features.title_match.is_missing,
-            "dense_similarity": features.dense_similarity.is_missing,
-            "education_match": features.education_match.is_missing,
-            "years_gap_norm": features.years_gap.is_missing,
-            "skill_recency": features.skill_recency.is_missing,
-            "seniority_gap_norm": features.seniority_gap.is_missing,
-        }
-
-        # Identify missing features and dynamically reweight
-        active_weights: dict[str, float] = {}
-        data_warnings: list[str] = []
-
-        for name, is_miss in missing_flags.items():
-            if not is_miss:
-                active_weights[name] = self.weights.get(name, 0.0)
-            else:
-                data_warnings.append(f"Feature '{name}' is missing and reweighted.")
-
-        sum_active = sum(active_weights.values())
-        if sum_active > 0:
-            normalized_active = {k: v / sum_active for k, v in active_weights.items()}
-        else:
-            normalized_active = {k: 1.0 / len(raw_vals) for k in raw_vals}
-
-        total_score = 0.0
-        contributions: list[FeatureContribution] = []
-
-        for feat_name, val in raw_vals.items():
-            is_miss = missing_flags.get(feat_name, False)
-            weight = normalized_active.get(feat_name, 0.0) if not is_miss else 0.0
-            contrib = val * weight
-            total_score += contrib
-
-            contributions.append(
-                FeatureContribution(
-                    feature_name=feat_name,
-                    feature_value=round(val, 4),
-                    contribution=round(contrib, 4),
-                    percentage_of_score=0.0,  # Will compute below
-                    is_missing=is_miss,
-                )
-            )
-
-        final_score = float(np.clip(total_score, 0.0, 1.0))
-
-        # Assign percentage of score
-        for c in contributions:
-            if final_score > 0:
-                c.percentage_of_score = round((c.contribution / final_score) * 100.0, 1)
-
-        # Average confidence across non-missing features
-        feature_objs = [
-            features.must_have_coverage,
-            features.nice_to_have_coverage,
-            features.title_match,
-            features.dense_similarity,
-            features.education_match,
-            features.years_gap,
-            features.skill_recency,
-            features.seniority_gap,
-        ]
-        avg_conf = float(np.mean([f.confidence for f in feature_objs]))
-
-        return CandidateScoreResult(
-            resume_id=features.resume_id,
-            job_id=features.job_id,
-            final_score=round(final_score, 4),
-            model_name="weighted_baseline",
-            feature_contributions=contributions,
-            base_value=0.0,
-            overall_confidence=round(avg_conf, 2),
-            data_missing_warnings=data_warnings,
+    def __init__(self, parsed: ResumeParseResult, passages: list[Passage], search: ResumeSearch):
+        self.text = parsed.raw_text
+        self.passages = passages
+        self.search = search
+        self.years, _ = calculate_total_experience_years(
+            parsed.experiences, raw_text=parsed.sections.get("experience", "") or self.text
         )
+        self.taxonomy = SkillTaxonomy.get_instance()
+        self.skills: dict[str, list[tuple[int, int]]] = {}
+        for item in self.taxonomy.extract_skills_from_text(self.text):
+            spans = [s for s in item["spans"] if self._usable(*s)]
+            if spans:
+                self.skills[item["skill"].lower()] = spans
+
+    def _passage_at(self, start: int) -> Passage | None:
+        return next((p for p in self.passages if p.start <= start < p.end), None)
+
+    def _usable(self, start: int, end: int) -> bool:
+        """Not in the contact lines, and not "no experience with ..."."""
+        line = self.text[max(0, start - 80) : start]
+        return self._passage_at(start) is not None and not NEGATED.search(line)
+
+    def evidence(self, spans: list[tuple[int, int]], limit: int = 3) -> list[Evidence]:
+        """Quotes for these places. Work history comes before a plain skills list."""
+        found: dict[tuple[int, int], Evidence] = {}
+        for start, end in spans:
+            passage = self._passage_at(start)
+            if passage:
+                a, b = quote_around(self.text, start, end)
+                found[a, b] = Evidence(
+                    passage_id=passage.id,
+                    section=passage.section,
+                    quote=self.text[a:b],
+                    start=a,
+                    end=b,
+                )
+        in_order = sorted(found.values(), key=lambda e: (e.section == "skills", e.start))
+        return in_order[:limit]
+
+    def find_text(self, phrase: str) -> list[tuple[int, int]]:
+        pattern = re.compile(rf"(?<!\w){re.escape(phrase)}(?!\w)", re.IGNORECASE)
+        return [m.span() for m in pattern.finditer(self.text) if self._usable(*m.span())]
+
+
+def _check_skill(kind: Kind, requirement: str, resume: _Resume) -> RequirementResult:
+    """Look for a skill. "AWS or Azure" is met by either one."""
+    options = [o.strip() for o in re.split(r"\s+or\s+", requirement) if o.strip()]
+    names = [resume.taxonomy.canonicalize(o) or o for o in options]
+
+    spans = [
+        span
+        for option, name in zip(options, names, strict=True)
+        for span in (resume.skills.get(name.lower()) or resume.find_text(option))
+    ]
+    if evidence := resume.evidence(spans):
+        only_listed = all(e.section == "skills" for e in evidence)
+        detail = "Listed under skills, not shown in the work history" if only_listed else "Found"
+        return RequirementResult(
+            kind=kind, name=requirement, status="met", detail=detail, credit=1, evidence=evidence
+        )
+
+    wanted = {n.lower() for n in names}
+    for skill, found in resume.skills.items():
+        for implied, _ in resume.taxonomy.get_inferred_skills(skill):
+            if implied.lower() in wanted:
+                shown = resume.text[found[0][0] : found[0][1]]
+                return RequirementResult(
+                    kind=kind,
+                    name=requirement,
+                    status="partly",
+                    detail=f"Not named, but {shown} normally involves {implied}",
+                    credit=0.5,
+                    evidence=resume.evidence(found),
+                )
+
+    # Requirements in the recruiter's own words, such as "led a sales team", are not in the skill
+    # list. The closest line is offered as related, never as proof.
+    if not any(resume.taxonomy.canonicalize(o) for o in options):
+        line = resume.search.closest_line(requirement)
+        if line and line[2] >= RELATED_SIMILARITY:
+            return RequirementResult(
+                kind=kind,
+                name=requirement,
+                status="partly",
+                detail="Related text found. Please check it",
+                credit=0.5,
+                evidence=resume.evidence([line[:2]]),
+            )
+    return RequirementResult(
+        kind=kind, name=requirement, status="not_found", detail="Not found in the resume", credit=0
+    )
+
+
+def _check_experience(wanted: float, resume: _Resume) -> RequirementResult:
+    name = f"{wanted:g}+ years of experience"
+    work = [p for p in resume.passages if p.section == "experience"] or resume.passages
+    evidence = resume.evidence(
+        [
+            (p.start + m.start(), p.start + m.end())
+            for pattern in (DATE_RANGE, YEARS)
+            for p in work
+            for m in pattern.finditer(p.text)
+        ],
+        limit=6,
+    )
+    if resume.years is None or not evidence:
+        return RequirementResult(
+            kind="experience",
+            name=name,
+            status="unclear",
+            detail="The dates could not be read. Please check the resume",
+            credit=0,
+        )
+    met = resume.years >= wanted
+    return RequirementResult(
+        kind="experience",
+        name=name,
+        status="met" if met else "partly",
+        detail=f"About {resume.years:g} years found",
+        credit=1 if met else resume.years / wanted,
+        evidence=evidence,
+    )
+
+
+def _check_education(wanted: int, resume: _Resume) -> RequirementResult:
+    name = "Doctorate"
+    if wanted < 4:
+        name = f"{EDUCATION_NAMES[wanted]}{'' if wanted == 1 else "'s"} degree or higher"
+    studies = [p for p in resume.passages if p.section == "education"] or resume.passages
+    best, places = 0, []
+    for p in studies:
+        for start, end in units(p.text, p.start):
+            rank = max(degree_ranks(resume.text[start:end]), default=0)
+            if rank > best:
+                best, places = rank, [(start, end)]
+            elif rank == best and rank > 0:
+                places.append((start, end))
+    if best == 0:
+        return RequirementResult(
+            kind="education",
+            name=name,
+            status="not_found",
+            detail="No degree found in the resume",
+            credit=0,
+        )
+    met, near = best >= wanted, best == wanted - 1
+    return RequirementResult(
+        kind="education",
+        name=name,
+        status="met" if met else "partly" if near else "not_found",
+        detail=f"{EDUCATION_NAMES[best]} level found",
+        credit=1 if met else 0.5 if near else 0,
+        evidence=resume.evidence(places),
+    )
+
+
+def add_up(
+    requirements: list[RequirementResult], group_weights: dict[Kind, float] | None = None
+) -> float:
+    """Share out 100 points and return the score. Fills in the points of each requirement."""
+    group_weights = group_weights or GROUP_WEIGHTS
+    used = {r.kind for r in requirements}
+    whole = sum(group_weights.get(k, 0) for k in used)
+    exact: list[float] = []
+    for r in requirements:
+        peers = sum(x.weight for x in requirements if x.kind == r.kind)
+        share = group_weights.get(r.kind, 0) / whole if whole else 0
+        exact.append(1000 * share * r.weight / peers if peers else 0.0)
+
+    # Work in tenths of a point and hand out what rounding leaves over, largest remainder first,
+    # so the parts always add up to exactly 100 and to exactly the score shown.
+    tenths = [int(x) for x in exact]
+    spare = round(sum(exact)) - sum(tenths)
+    for i in sorted(range(len(exact)), key=lambda i: tenths[i] - exact[i])[:spare]:
+        tenths[i] += 1
+    for r, t in zip(requirements, tenths, strict=True):
+        r.max_points = t / 10
+        r.points = round(t / 10 * r.credit, 1)
+    return round(sum(r.points for r in requirements), 1)
+
+
+def label_for(score: float, requirements: list[RequirementResult]) -> tuple[Label, str]:
+    """A label for people to act on. It never says reject: that is a person's decision."""
+    if not requirements:
+        return "Needs review", "This job has no requirements to check yet"
+    needed = [r for r in requirements if r.kind != "nice_to_have"]
+    gaps = [r.name for r in needed if r.status in ("not_found", "unclear")]
+    short = [r.name for r in needed if r.kind == "experience" and r.credit < 0.8]
+    if score >= STRONG_SCORE and not gaps and not short:
+        partly = [r.name for r in needed if r.status == "partly"]
+        if partly:
+            return "Strong", f"Every required item shown, but only partly: {', '.join(partly[:4])}"
+        return "Strong", "Evidence found for every required item"
+    missing = gaps + [s for s in short if s not in gaps]
+    reason = (
+        f"Not fully shown: {', '.join(missing[:4])}"
+        if missing
+        else "Some items are only partly met"
+    )
+    if len(missing) > 4:
+        reason += f" and {len(missing) - 4} more"
+    return ("Partial" if score >= PARTIAL_SCORE else "Limited evidence"), reason
+
+
+def screen(
+    parsed: ResumeParseResult,
+    job: JobRequirements,
+    passages: list[Passage],
+    search: ResumeSearch,
+) -> Screening:
+    """Check one resume against one job."""
+    resume = _Resume(parsed, passages, search)
+    weights = {k.lower(): v for k, v in job.skill_weights.items()}
+    results = [_check_skill("must_have", s, resume) for s in job.must_have_skills]
+    for r in results:
+        # A requirement the recruiter gave no weight counts as an average one.
+        average = sum(weights.values()) / len(weights) if weights else 1.0
+        r.weight = weights.get(r.name.lower(), average) or 0.0
+    results += [_check_skill("nice_to_have", s, resume) for s in job.nice_to_have_skills]
+    if job.min_years_experience > 0:
+        results.append(_check_experience(job.min_years_experience, resume))
+    if job.min_education_rank > 0:
+        results.append(_check_education(job.min_education_rank, resume))
+
+    score = add_up(results)
+    if not parsed.is_resume:
+        label: Label = "Needs review"
+        reason = "This file does not look like a resume"
+    elif parsed.parse_confidence < MIN_PARSE_CONFIDENCE:
+        label, reason = "Needs review", "The text could not be read well enough"
+    else:
+        label, reason = label_for(score, results)
+    return Screening(
+        score=score, label=label, reason=reason, requirements=results, years=resume.years
+    )

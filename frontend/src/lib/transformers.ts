@@ -22,10 +22,10 @@ export function jobResponseToJobItem(
       if (t.includes("fasttrack") || t.includes("strong")) {
         fasttrack++;
         topTier = "FastTrack";
-      } else if (t.includes("interview") || t.includes("review")) {
+      } else if (t.includes("interview") || t.includes("partial") || t.includes("review")) {
         interview++;
         if (topTier !== "FastTrack") topTier = "Interview";
-      } else if (t.includes("hold")) {
+      } else if (t.includes("hold") || t.includes("limited")) {
         hold++;
         if (topTier !== "FastTrack" && topTier !== "Interview") topTier = "Hold";
       } else {
@@ -87,9 +87,9 @@ export function evaluationSummaryToCandidateItem(
     tier = "Reject";
   } else if (t.includes("fasttrack") || t.includes("strong")) {
     tier = "FastTrack";
-  } else if (t.includes("interview") || t.includes("review")) {
+  } else if (t.includes("interview") || t.includes("partial") || t.includes("review")) {
     tier = "Interview";
-  } else if (t.includes("hold")) {
+  } else if (t.includes("hold") || t.includes("limited")) {
     tier = "Hold";
   } else if (score >= 85) {
     tier = "FastTrack";

@@ -127,8 +127,9 @@ class SkillTaxonomy:
         ]
 
         # Separate special characters that need custom lookarounds
-        special_aliases = [a for a in filtered_aliases if a in {"c++", "c#"}]
-        standard_aliases = [a for a in filtered_aliases if a not in {"c++", "c#"}]
+        # A word boundary does not work next to a sign, as in C++ or .NET.
+        special_aliases = [a for a in filtered_aliases if not (a[0].isalnum() and a[-1].isalnum())]
+        standard_aliases = [a for a in filtered_aliases if a not in special_aliases]
 
         self._patterns = []
         for sa in special_aliases:

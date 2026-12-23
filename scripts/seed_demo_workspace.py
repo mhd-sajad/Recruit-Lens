@@ -1,226 +1,212 @@
 #!/usr/bin/env python3
-"""
-Seed script for Recruit Lens Demo Workspace.
+"""Fill an empty workspace with two example jobs and invented candidates.
 
-Creates:
-1. Realistic active Job Requisitions with extracted requirements
-2. Synthetic candidate evaluations across tiers (FastTrack, Review, Hold, Reject)
-3. Grounded evidence chunks and interview scorecards
-The account must exist already: python scripts/seed_demo_workspace.py --email you@example.com
-Strictly synthetic data: zero candidate PII and zero real resumes.
+python scripts/seed_demo_workspace.py --email you@example.com
+
+The account must exist already. Results come from the same code that checks real resumes.
 """
 
 import argparse
 import asyncio
-from pathlib import Path
+import hashlib
+import io
 import sys
+import zipfile
+from pathlib import Path
+from xml.sax.saxutils import escape
 
-# Add backend to path
-backend_path = Path(__file__).resolve().parent.parent / "backend"
-if str(backend_path) not in sys.path:
-    sys.path.insert(0, str(backend_path))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 
-from sqlalchemy import select
+from sqlalchemy import select  # noqa: E402
 
-from app.db.models import (
-    Evaluation,
-    EvidenceChunkModel,
-    Job,
-    Resume,
-    User,
-)
-from app.db.session import AsyncSessionLocal, migrate_db
+from app.core.jd_requirements import extract_job_requirements  # noqa: E402
+from app.core.storage import get_storage_backend  # noqa: E402
+from app.db.models import BackgroundTask, Job, Resume, User  # noqa: E402
+from app.db.session import AsyncSessionLocal, migrate_db  # noqa: E402
+from app.worker.tasks import process_batch_ingestion  # noqa: E402
+
+BACKEND_JOB = """We are looking for a Backend Engineer to look after our payment services.
+
+Requirements:
+- 5+ years of experience in software development
+- Python and PostgreSQL
+- Docker
+- AWS or Google Cloud
+- Bachelor's degree in Computer Science or a related field
+
+Nice to have:
+- Kubernetes
+- Redis
+"""
+SUPPORT_JOB = """We are looking for a Customer Support Specialist for our online shop.
+
+Requirements:
+- 2+ years of experience in customer service
+- Customer Service
+- Zendesk or Salesforce
+- Microsoft Excel
+
+Nice to have:
+- Spanish
+"""
+
+
+def _resume(name: str, summary: str, work: str, study: str, skills: str) -> str:
+    email = name.lower().replace(" ", ".") + "@example.com"
+    return (
+        f"{name}\n{email} | +1 (555) 010-0{len(name):03d}\n\nSUMMARY\n{summary}\n\n"
+        f"EXPERIENCE\n{work}\n\nEDUCATION\n{study}\n\nSKILLS\n{skills}\n"
+    )
+
+
+BACKEND = [
+    _resume(
+        "Nora Lindqvist",
+        "Backend engineer with a focus on payments and reliable services.",
+        "Senior Backend Engineer at Harbour Pay (Mar 2019 - Dec 2024)\n"
+        "- Built card payment services in Python, used by 300 shops.\n"
+        "- Cut PostgreSQL query times by 40% with better indexes.\n"
+        "- Moved 12 services to Docker on AWS and wrote the runbooks.\n"
+        "Backend Developer at Milk Street Software (Jun 2016 - Feb 2019)\n"
+        "- Wrote Python APIs for a booking system with Redis caching.",
+        "Bachelor of Science in Computer Science, Eastfield University, 2016",
+        "Python, PostgreSQL, Docker, AWS, Redis, Git",
+    ),
+    _resume(
+        "Daniel Okoro",
+        "Software developer who likes data heavy products.",
+        "Software Engineer at Tally Works (Jan 2021 - Dec 2024)\n"
+        "- Wrote Python services that import 2 million invoices a month.\n"
+        "- Kept the PostgreSQL schema and migrations for three teams.\n"
+        "- No experience with Docker yet, deployments were handled by operations.",
+        "Master of Science in Information Systems, Northgate University, 2020",
+        "Python, PostgreSQL, SQL, Git",
+    ),
+    _resume(
+        "Priya Raman",
+        "Full stack developer moving towards backend work.",
+        "Web Developer at Copper Lane Studio (Feb 2022 - Dec 2024)\n"
+        "- Built shop pages in React and JavaScript for 20 clients.\n"
+        "- Added a small Python service for newsletter sign-ups.",
+        "Associate Degree in Web Development, Riverside College, 2021",
+        "JavaScript, React, HTML, CSS, Python",
+    ),
+    _resume(
+        "Tom Berger",
+        "Chef with ten years in busy kitchens.",
+        "Head Chef at The Blue Door (Apr 2015 - Dec 2024)\n"
+        "- Led a kitchen team of 9 people and planned the seasonal menu.\n"
+        "- Kept food costs under 28% for five years.",
+        "Certificate in Culinary Arts, City Kitchen School, 2014",
+        "Menu planning, food safety, team scheduling",
+    ),
+]
+SUPPORT = [
+    _resume(
+        "Lucia Fernandez",
+        "Customer support specialist who speaks English and Spanish.",
+        "Customer Support Agent at Parcel Point (May 2020 - Dec 2024)\n"
+        "- Answered about 60 customer questions a day in Zendesk.\n"
+        "- Tracked refund reasons in Microsoft Excel and shared a weekly report.",
+        "Bachelor of Arts in Communication, Lakeside University, 2019",
+        "Customer Service, Zendesk, Microsoft Excel, Spanish",
+    ),
+    _resume(
+        "Marcus Hale",
+        "Shop assistant looking for a first support role.",
+        "Sales Assistant at Greenleaf Books (Aug 2023 - Dec 2024)\n"
+        "- Helped customers in the shop and handled returns.",
+        "High School Diploma, 2022",
+        "Customer Service, cash handling",
+    ),
+]
+
+
+def _word_file(text: str) -> bytes:
+    """The smallest Word file that holds this text."""
+    lines = "".join(
+        f'<w:p><w:r><w:t xml:space="preserve">{escape(line)}</w:t></w:r></w:p>'
+        for line in text.split("\n")
+    )
+    ns = "http://schemas.openxmlformats.org"
+    main = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(
+            "[Content_Types].xml",
+            f'<Types xmlns="{ns}/package/2006/content-types"><Default Extension="rels" '
+            'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            f'<Override PartName="/word/document.xml" ContentType="{main}"/></Types>',
+        )
+        z.writestr(
+            "_rels/.rels",
+            f'<Relationships xmlns="{ns}/package/2006/relationships"><Relationship Id="r1" '
+            f'Type="{ns}/officeDocument/2006/relationships/officeDocument" '
+            'Target="word/document.xml"/></Relationships>',
+        )
+        z.writestr(
+            "word/document.xml",
+            f'<w:document xmlns:w="{ns}/wordprocessingml/2006/main"><w:body>{lines}</w:body>'
+            "</w:document>",
+        )
+    return out.getvalue()
 
 
 async def seed(email: str) -> None:
-    print("==> Initializing Recruit Lens Demo Workspace...")
-
     await migrate_db()
-
-    async with AsyncSessionLocal() as session:
-        found = await session.execute(select(User).where(User.email == email.lower()))
-        user = found.scalar_one_or_none()
+    storage = get_storage_backend()
+    tasks = []
+    async with AsyncSessionLocal() as db:
+        user = await db.scalar(select(User).where(User.email == email.lower()))
         if user is None:
             sys.exit(f"No account '{email}'. Create it first with scripts/create_user.py")
-
-        # 2. Check if jobs are already seeded
-        existing_jobs_res = await session.execute(select(Job).where(Job.user_id == user.id))
-        if existing_jobs_res.scalars().first() is not None:
-            print("  [*] Workspace already seeded with jobs. Skipping redundant seeding.")
-            return
-
-        # 2. Create Requisition 1: Staff Backend Engineer
-        job1 = Job(
-            user_id=user.id,
-            title="Staff Backend Engineer - Distributed Systems",
-            department="Core Infrastructure",
-            status="active",
-            raw_text="""We are seeking a Staff Backend Engineer to design high-throughput distributed systems.
-Must-have qualifications:
-- 6+ years experience with Python or Go
-- Deep knowledge of PostgreSQL, Redis, and message streaming (Kafka or RabbitMQ)
-- Experience designing resilient microservices and gRPC APIs
-- Docker, Kubernetes, and AWS infrastructure experience
-Nice-to-have:
-- Rust or Erlang experience
-- Open source contributions
-Education: Bachelor's degree in Computer Science or related field.""",
-            requirements_json={
-                "must_have_skills": ["python", "postgresql", "redis", "kafka", "docker", "aws"],
-                "nice_to_have_skills": ["go", "kubernetes", "grpc", "rust"],
-                "min_years_experience": 6,
-                "education_level": "bachelor",
-            },
-            weights_json={"skills": 0.40, "experience": 0.30, "education": 0.15, "semantic": 0.15},
-        )
-        session.add(job1)
-
-        # Create Requisition 2: Senior Machine Learning Engineer
-        job2 = Job(
-            user_id=user.id,
-            title="Senior Machine Learning Engineer - Search & NLP",
-            department="AI Research & Search",
-            status="active",
-            raw_text="""Seeking an ML Engineer to scale vector search, hybrid retrieval, and LLM inference.
-Must-have:
-- 5+ years experience in Applied Machine Learning
-- Strong proficiency in PyTorch, Python, and Hugging Face Transformers
-- Experience with dense embeddings, BM25, and semantic reranking
-- Experience deploying ONNX Runtime or TensorRT in production
-Nice-to-have:
-- Vector databases (Qdrant, Milvus, or Pinecone)
-- LLM fine-tuning (LoRA, QLoRA)
-Education: Master's or PhD preferred.""",
-            requirements_json={
-                "must_have_skills": ["python", "pytorch", "transformers", "onnx", "embeddings"],
-                "nice_to_have_skills": ["vector search", "tensorrt", "docker", "nlp"],
-                "min_years_experience": 5,
-                "education_level": "master",
-            },
-            weights_json={"skills": 0.45, "experience": 0.25, "education": 0.15, "semantic": 0.15},
-        )
-        session.add(job2)
-        await session.flush()
-        print(f"  [+] Created Active Requisitions: '{job1.title}' & '{job2.title}'")
-
-        # 3. Create synthetic candidates for Job 1
-        candidates_data = [
-            {
-                "filename": "Alex_Vance_Staff_Backend.pdf",
-                "tier": "FastTrack",
-                "score": 93.4,
-                "stage": "interview_scheduled",
-                "summary": "Exceeds all core criteria with 8 years building distributed microservices in Python, Kafka, and PostgreSQL. Demonstrates strong architectural leadership.",
-                "chunks": [
-                    ("skills", "Core proficiencies: Python, PostgreSQL, Kafka, Redis, Docker, AWS, Go, Kubernetes, gRPC."),
-                    ("experience", "Staff Infrastructure Engineer at ScaleFlow (2020 - Present): Architected event-driven data pipeline handling 45k msgs/sec using Kafka and PostgreSQL. Reduced latency by 42%."),
-                    ("education", "B.S. in Computer Science, University of Michigan (2016)."),
-                ],
-            },
-            {
-                "filename": "Morgan_Chen_Senior_Dev.pdf",
-                "tier": "Review",
-                "score": 81.2,
-                "stage": "shortlisted",
-                "summary": "Strong backend background with 5.5 years in Python and Docker. Slightly under the 6-year target but strong technical signals.",
-                "chunks": [
-                    ("skills", "Proficiencies: Python, Django, FastAPI, PostgreSQL, Docker, AWS, Redis."),
-                    ("experience", "Senior Backend Developer at CloudPulse (2019 - Present): Developed high-availability REST and gRPC microservices backed by PostgreSQL."),
-                    ("education", "B.S. in Information Systems (2019)."),
-                ],
-            },
-            {
-                "filename": "Jordan_Taylor_Mid_Backend.pdf",
-                "tier": "Hold",
-                "score": 67.8,
-                "stage": "screened",
-                "summary": "Solid software development foundation (3 years), but missing required senior distributed systems experience and message streaming.",
-                "chunks": [
-                    ("skills", "Python, Flask, SQLite, Docker, Git, Linux."),
-                    ("experience", "Software Developer at DevAgency (2021 - Present): Built web backends and internal dashboards using Python Flask and Docker."),
-                    ("education", "B.A. in Computer Science (2021)."),
-                ],
-            },
-            {
-                "filename": "Taylor_Reese_Frontend_Specialist.pdf",
-                "tier": "Reject",
-                "score": 42.1,
-                "stage": "screened",
-                "summary": "Specialized in React, Vue, and CSS. Missing must-have requirements: distributed backend architectures, Kafka, and database internals.",
-                "chunks": [
-                    ("skills", "JavaScript, TypeScript, React, Next.js, Tailwind CSS, HTML5, Jest."),
-                    ("experience", "Senior Frontend Engineer (2018 - Present): Built interactive user interfaces and component libraries in React."),
-                    ("education", "B.S. in Graphic & Interactive Design (2018)."),
-                ],
-            },
-        ]
-
-        for cand in candidates_data:
-            resume = Resume(
+        if await db.scalar(select(Job.id).where(Job.user_id == user.id).limit(1)):
+            sys.exit("This account already has jobs. Nothing was added.")
+        for title, department, text, resumes in (
+            ("Backend Engineer (example)", "Engineering", BACKEND_JOB, BACKEND),
+            ("Customer Support Specialist (example)", "Support", SUPPORT_JOB, SUPPORT),
+        ):
+            job = Job(
                 user_id=user.id,
-                job_id=job1.id,
-                filename=cand["filename"],
-                storage_path=f"/demo/{cand['filename']}",
-                file_hash=f"hash_{hash(cand['filename'])}",
-                raw_text="\n\n".join(chunk[1] for chunk in cand["chunks"]),
+                title=title,
+                department=department,
+                status="active",
+                raw_text=text,
+                requirements_json=extract_job_requirements(text, title=title).model_dump(),
+                weights_json={},
             )
-            session.add(resume)
-            await session.flush()
-
-            for idx, (section, text) in enumerate(cand["chunks"], start=1):
-                chunk_record = EvidenceChunkModel(
-                    resume_id=resume.id,
-                    chunk_index=idx,
-                    section=section,
-                    text=text,
+            db.add(job)
+            await db.flush()
+            for resume in resumes:
+                data = _word_file(resume)
+                digest = hashlib.sha256(data).hexdigest()
+                db.add(
+                    Resume(
+                        user_id=user.id,
+                        job_id=job.id,
+                        filename=resume.split("\n", 1)[0].replace(" ", "_") + ".docx",
+                        storage_path=await storage.save_file(f"{job.id}/{digest}.docx", data),
+                        file_hash=digest,
+                        status="pending",
+                    )
                 )
-                session.add(chunk_record)
-
-            evaluation = Evaluation(
+            task = BackgroundTask(
                 user_id=user.id,
-                job_id=job1.id,
-                resume_id=resume.id,
-                total_score=cand["score"],
-                tier=cand["tier"],
-                stage=cand["stage"],
-                confidence=1.0,
-                evidence_hash=f"evhash_{resume.id}",
-                breakdown_json={
-                    "skills": {"score": cand["score"] / 100.0, "weight": 0.40},
-                    "experience": {"score": cand["score"] / 100.0, "weight": 0.30},
-                    "education": {"score": 0.90, "weight": 0.15},
-                    "semantic": {"score": cand["score"] / 100.0, "weight": 0.15},
-                },
-                explanation_json={
-                    "summary": cand["summary"],
-                    "strengths": ["Demonstrated proficiency in core requirements", "Clear evidence alignment"],
-                    "gaps": [] if cand["tier"] == "FastTrack" else ["Years of experience or specific streaming tools"],
-                },
-                explanation_type="template",
-                interview_questions_json={
-                    "questions": [
-                        {
-                            "question": "Can you walk us through your architecture for distributed stream processing?",
-                            "rationale": "Evaluates candidate experience with Kafka and message reliability.",
-                            "evidence_citation": "[c_02]",
-                        }
-                    ]
-                },
-                email_drafts_json={
-                    "interview_invitation": {
-                        "subject": "Interview Invitation: Staff Backend Engineer at Recruit Lens",
-                        "body": "Hi there,\n\nOur recruiting team was impressed by your distributed systems background and would love to schedule a technical conversation.",
-                    }
-                },
+                task_type="batch_ingestion",
+                status="pending",
+                payload_json={"job_id": job.id},
+                result_json={},
             )
-            session.add(evaluation)
-
-        await session.commit()
-        print(f"  [+] Seeded {len(candidates_data)} evaluated candidates across all tiers.")
-        print("==> Demo Workspace setup COMPLETE!")
+            db.add(task)
+            tasks.append(task)
+        await db.commit()
+        ids = [t.id for t in tasks]
+    for task_id in ids:
+        await process_batch_ingestion(task_id)
+    print(f"Added 2 example jobs and {len(BACKEND) + len(SUPPORT)} invented candidates.")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Add synthetic demo jobs to an account")
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--email", required=True)
     asyncio.run(seed(parser.parse_args().email))

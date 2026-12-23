@@ -2,7 +2,7 @@
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,8 +21,10 @@ from app.core.jd_requirements import (
     extract_job_requirements,
 )
 from app.core.privacy import erase_resumes
-from app.db.models import AuditLog, Evaluation, Job, Resume, User
+from app.core.screening import asked_for
+from app.db.models import AuditLog, BackgroundTask, Evaluation, Job, Resume, User
 from app.db.session import get_db
+from app.worker.tasks import process_batch_ingestion
 
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
@@ -203,8 +205,9 @@ async def update_job(
     payload: JobUpdateRequest,
     current_user: Editor,
     db: Annotated[AsyncSession, Depends(get_db)],
+    background_tasks: BackgroundTasks,
 ) -> JobResponse:
-    """Update job requisition title, text, weights, or status. Cross-user access returns 404."""
+    """Update a job. Candidates are checked again when what it asks for has changed."""
     result = await db.execute(select(Job).where(Job.id == job_id, Job.user_id == current_user.id))
     job = result.scalar_one_or_none()
     if job is None:
@@ -213,6 +216,7 @@ async def update_job(
             detail=f"Job requisition '{job_id}' not found",
         )
 
+    before = asked_for(job)
     if payload.title is not None:
         job.title = payload.title
     if payload.department is not None:
@@ -248,6 +252,18 @@ async def update_job(
         )
     )
     cnt = cnt_res.scalar() or 0
+    if cnt and before != asked_for(job):
+        task = BackgroundTask(
+            user_id=current_user.id,
+            task_type="batch_ingestion",
+            status="pending",
+            total=cnt,
+            payload_json={"job_id": job.id},
+            result_json={},
+        )
+        db.add(task)
+        await db.commit()
+        background_tasks.add_task(process_batch_ingestion, task.id)
     resp = JobResponse.model_validate(job)
     resp.applicants_count = cnt
     return resp

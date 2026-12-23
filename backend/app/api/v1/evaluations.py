@@ -7,6 +7,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response, StreamingResponse
+from pydantic import ValidationError
 from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
 from sqlalchemy import func, select
@@ -29,6 +30,7 @@ from app.api.v1.schemas import (
 )
 from app.auth.dependencies import Blind, Editor, get_current_user, identity_visible
 from app.config import settings
+from app.core.passages import passage_id
 from app.core.privacy import (
     blind,
     blind_resume_text,
@@ -36,6 +38,8 @@ from app.core.privacy import (
     contact_details,
     erase_resumes,
 )
+from app.core.scoring import GROUP_WEIGHTS, Screening, add_up, label_for
+from app.core.screening import write_with_ai
 from app.db.models import (
     AuditLog,
     DecisionRecord,
@@ -47,7 +51,8 @@ from app.db.models import (
     User,
 )
 from app.db.session import get_db
-from app.worker.tasks import generate_on_demand_llm_text
+from app.llm.provider import get_provider
+from app.llm.writer import tokens_left
 
 router = APIRouter(prefix="/evaluations", tags=["Evaluations"])
 
@@ -63,6 +68,17 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     "declined": {"held", "rejected"},
     "hired": set(),
 }
+
+
+def _checklist(ev: Evaluation) -> Screening:
+    """The saved result. Ones made before the checklist existed must be screened again."""
+    try:
+        return Screening.model_validate(ev.breakdown_json)
+    except ValidationError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This result is from an older version. Screen this candidate again first.",
+        ) from None
 
 
 async def _get_evaluation(
@@ -145,28 +161,10 @@ async def list_evaluations_for_job(
     summary_list: list[EvaluationSummaryResponse] = []
     for ev in evaluations:
         breakdown = ev.breakdown_json or {}
-        skills_data = breakdown.get("skills", {})
-        exp_data = breakdown.get("experience", {})
-        matched = skills_data.get("matched_must", [])
-        missing = skills_data.get("missing_must", [])
-
-        # Calculate real must-have coverage string
-        total_must_req = len(matched) + len(missing)
-        coverage_str = f"{len(matched)} / {total_must_req}" if total_must_req > 0 else None
-
-        # Experience duration
-        cand_years = exp_data.get("years")
-
+        must = [r for r in breakdown.get("requirements", []) if r["kind"] == "must_have"]
+        met = [r["name"] for r in must if r["status"] == "met"]
         title = (ev.resume.parse_result_json or {}).get("title")
         pii = contact_details(ev.resume)
-
-        # Extract rejection/override reasons
-        override_reason = breakdown.get("override_reason")
-        rejection_reason = breakdown.get("rejection_reason")
-        if not rejection_reason and (ev.tier or "").lower() == "reject":
-            rejection_reason = override_reason or (
-                f"Calibrated match score ({ev.total_score:.0%}) falls below the minimum consideration threshold (30%)."
-            )
 
         summary_list.append(
             EvaluationSummaryResponse(
@@ -183,12 +181,11 @@ async def list_evaluations_for_job(
                 created_at=ev.created_at,
                 candidate_name=_candidate_name(ev, is_blind),
                 candidate_title=blind(title, pii) if is_blind else title,
-                years_experience=float(cand_years) if cand_years is not None else None,
-                must_have_coverage=coverage_str,
-                matched_skills=matched,
-                missing_must_haves=missing,
-                override_reason=override_reason,
-                rejection_reason=rejection_reason,
+                years_experience=breakdown.get("years"),
+                must_have_coverage=f"{len(met)} / {len(must)}" if must else None,
+                matched_skills=met,
+                missing_must_haves=[r["name"] for r in must if r["status"] != "met"],
+                reason=blind(breakdown.get("reason"), pii) if is_blind else breakdown.get("reason"),
                 warnings=(ev.resume.parse_result_json or {}).get("warnings", []),
             )
         )
@@ -241,7 +238,7 @@ async def get_pipeline_analytics(
 
     for ev in evals:
         s = ev.stage or "screened"
-        t = ev.tier or "Review"
+        t = ev.tier
         stage_counts[s] = stage_counts.get(s, 0) + 1
         tier_counts[t] = tier_counts.get(t, 0) + 1
 
@@ -250,7 +247,7 @@ async def get_pipeline_analytics(
             is_advanced = s in advanced_stages
             if is_advanced:
                 advanced_count += 1
-            if (t == "FastTrack" and is_advanced) or (t in ("Hold", "Reject") and not is_advanced):
+            if (t == "Strong" and is_advanced) or (t == "Limited evidence" and not is_advanced):
                 agreement_count += 1
 
     agreement_rate_pct = (
@@ -284,7 +281,7 @@ async def get_evaluation_detail(
     raw_text = ev.resume.raw_text or ""
     citations = [
         {
-            "id": f"c_{c.chunk_index:02d}",
+            "id": passage_id(c.chunk_index),
             "section": c.section,
             "text_snippet": c.text,
             "char_start": c.char_start,
@@ -292,14 +289,6 @@ async def get_evaluation_detail(
         }
         for c in sorted(ev.resume.chunks, key=lambda ch: ch.chunk_index)
     ]
-
-    bdown = ev.breakdown_json or {}
-    override_reason = bdown.get("override_reason")
-    rejection_reason = bdown.get("rejection_reason")
-    if not rejection_reason and (ev.tier or "").lower() == "reject":
-        rejection_reason = override_reason or (
-            f"Calibrated match score ({ev.total_score:.0%}) falls below the minimum consideration threshold (30%)."
-        )
 
     detail = EvaluationDetailResponse(
         id=ev.id,
@@ -315,13 +304,11 @@ async def get_evaluation_detail(
         explanation=ev.explanation_json,
         explanation_type=ev.explanation_type,
         interview_questions=ev.interview_questions_json,
-        email_drafts=ev.email_drafts_json,
         evidence_hash=ev.evidence_hash,
         llm_generated=ev.llm_generated,
         created_at=ev.created_at,
         updated_at=ev.updated_at,
-        override_reason=override_reason,
-        rejection_reason=rejection_reason,
+        warnings=(ev.resume.parse_result_json or {}).get("warnings", []),
         raw_text=blind_resume_text(raw_text, pii) if is_blind else raw_text,
         citations=citations,
     )
@@ -330,10 +317,7 @@ async def get_evaluation_detail(
             "breakdown",
             "explanation",
             "interview_questions",
-            "email_drafts",
             "citations",
-            "override_reason",
-            "rejection_reason",
         ):
             setattr(detail, field, blind(getattr(detail, field), pii))
     return detail
@@ -631,59 +615,27 @@ async def what_if_analysis(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WhatIfResponse:
-    """Run what-if sensitivity recalculation without modifying the database."""
+    """Work the score out again with other weights or answers. Nothing is saved."""
     ev = await _get_evaluation(db, current_user, evaluation_id)
-
-    # Extract stored features
-    breakdown = ev.breakdown_json
-    skills_val = breakdown.get("skills", {}).get("score", 0.0)
-    exp_val = breakdown.get("experience", {}).get("score", 0.0)
-    edu_val = breakdown.get("education", {}).get("score", 0.0)
-    sem_val = breakdown.get("semantic", {}).get("score", 0.0)
-
-    # Weights
-    weights = payload.weights or {
-        "skills": 0.40,
-        "experience": 0.30,
-        "education": 0.15,
-        "semantic": 0.15,
-    }
-
-    # Normalize weights
-    total_w = sum(weights.values()) or 1.0
-    norm_w = {k: v / total_w for k, v in weights.items()}
-
-    new_score = (
-        skills_val * norm_w.get("skills", 0.4)
-        + exp_val * norm_w.get("experience", 0.3)
-        + edu_val * norm_w.get("education", 0.15)
-        + sem_val * norm_w.get("semantic", 0.15)
-    )
-
-    # Recompute tier
-    new_tier = "Hold"
-    if new_score >= 0.75:
-        new_tier = "FastTrack"
-    elif new_score >= 0.50:
-        new_tier = "Review"
-    elif new_score < 0.30:
-        new_tier = "Reject"
-
+    requirements = _checklist(ev).requirements
+    unknown = set(payload.statuses) - {r.name for r in requirements}
+    if unknown:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Not a requirement of this job: {', '.join(sorted(unknown))}",
+        )
+    for r in requirements:
+        if changed := payload.statuses.get(r.name):
+            r.status = changed
+            r.credit = {"met": 1.0, "partly": 0.5}.get(changed, 0.0)
+    score = add_up(requirements, {**GROUP_WEIGHTS, **payload.group_weights})
+    label = ev.tier if ev.tier == "Needs review" else label_for(score, requirements)[0]
     return WhatIfResponse(
         original_score=ev.total_score,
-        new_score=round(new_score, 4),
+        new_score=score / 100,
         original_tier=ev.tier,
-        new_tier=new_tier,
-        score_delta=round(new_score - ev.total_score, 4),
-        breakdown={
-            "weights_used": norm_w,
-            "components": {
-                "skills": round(skills_val * norm_w.get("skills", 0.4), 4),
-                "experience": round(exp_val * norm_w.get("experience", 0.3), 4),
-                "education": round(edu_val * norm_w.get("education", 0.15), 4),
-                "semantic": round(sem_val * norm_w.get("semantic", 0.15), 4),
-            },
-        },
+        new_tier=label,
+        requirements=requirements,
     )
 
 
@@ -749,7 +701,6 @@ async def export_candidate_data(
         "breakdown": ev.breakdown_json,
         "explanation": ev.explanation_json,
         "interview_questions": ev.interview_questions_json,
-        "email_drafts": ev.email_drafts_json,
         "decisions": [
             {
                 "from_stage": d.from_stage,
@@ -813,27 +764,24 @@ async def export_candidates_csv(
             "Score",
             "Tier",
             "Stage",
-            "Skills Score",
-            "Experience Score",
-            "Education Score",
-            "Semantic Score",
-            "Confidence",
+            "Must-haves met",
+            "Not shown",
+            "Years of experience",
         ]
     )
 
     for e in evals:
-        b = e.breakdown_json
+        b = e.breakdown_json or {}
+        must = [r for r in b.get("requirements", []) if r["kind"] == "must_have"]
         writer.writerow(
             [
                 sanitize_csv_cell(_candidate_name(e, is_blind)),
-                f"{e.total_score:.4f}",
+                f"{100 * e.total_score:.1f}",
                 sanitize_csv_cell(e.tier),
                 sanitize_csv_cell(e.stage),
-                f"{b.get('skills', {}).get('score', 0.0):.4f}",
-                f"{b.get('experience', {}).get('score', 0.0):.4f}",
-                f"{b.get('education', {}).get('score', 0.0):.4f}",
-                f"{b.get('semantic', {}).get('score', 0.0):.4f}",
-                f"{e.confidence:.2f}",
+                sanitize_csv_cell("; ".join(r["name"] for r in must if r["status"] == "met")),
+                sanitize_csv_cell("; ".join(r["name"] for r in must if r["status"] != "met")),
+                b.get("years") or "",
             ]
         )
 
@@ -902,7 +850,7 @@ async def export_shortlist_pdf(
             y = 750
         name = _candidate_name(ev, is_blind)
         c.drawString(50, y, name[:35])
-        c.drawString(250, y, f"{ev.total_score:.4f}")
+        c.drawString(250, y, f"{100 * ev.total_score:.1f}")
         c.drawString(330, y, ev.tier)
         c.drawString(420, y, ev.stage)
         y -= 18
@@ -922,31 +870,21 @@ async def trigger_on_demand_llm(
     current_user: Editor,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    """Generate LLM synthesized explanation, questions, and drafts with evidence hash caching."""
-    # Enforce daily token budget
-    if current_user.daily_token_usage >= settings.DAILY_TOKEN_BUDGET:
+    """Write a summary and questions with AI. Says "template" when no AI text could be used."""
+    ev = await _get_evaluation(
+        db,
+        current_user,
+        evaluation_id,
+        selectinload(Evaluation.resume),
+        selectinload(Evaluation.job),
+    )
+    _checklist(ev)
+    provider = get_provider()
+    if provider and provider.is_external and tokens_left(current_user) <= 0:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Daily LLM token budget exceeded ({settings.DAILY_TOKEN_BUDGET} tokens/day)",
+            detail="Today's AI allowance is used up. It starts again at midnight UTC.",
         )
-
-    ev = await _get_evaluation(db, current_user, evaluation_id)
-
-    success = await generate_on_demand_llm_text(evaluation_id)
-    if not success:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to generate LLM text",
-        )
-
-    # Reload evaluation
-    await db.refresh(ev)
-    return {
-        "status": "success",
-        "evaluation_id": ev.id,
-        "explanation": ev.explanation_json,
-        "interview_questions": ev.interview_questions_json,
-        "email_drafts": ev.email_drafts_json,
-        "llm_generated": ev.llm_generated,
-        "explanation_type": ev.explanation_type,
-    }
+    source = await write_with_ai(db, ev, current_user)
+    await db.commit()
+    return {"evaluation_id": ev.id, "source": source}

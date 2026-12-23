@@ -139,7 +139,7 @@ class Evaluation(Base, UserScopedMixin, TimestampMixin):
     total_score: Mapped[float] = mapped_column(Float, nullable=False, index=True)
     tier: Mapped[str] = mapped_column(
         String(50), nullable=False, index=True
-    )  # FastTrack, Review, Hold, Reject, Abstain
+    )  # Strong, Partial, Limited evidence, Needs review
     confidence: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
 
     # Workflow stage according to validated state machine
@@ -155,9 +155,6 @@ class Evaluation(Base, UserScopedMixin, TimestampMixin):
         String(20), default="template", nullable=False
     )  # template, llm
     interview_questions_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON_TYPE, default=dict, nullable=False
-    )
-    email_drafts_json: Mapped[dict[str, Any]] = mapped_column(
         JSON_TYPE, default=dict, nullable=False
     )
     evidence_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
