@@ -13,8 +13,9 @@ from app.api.v1.schemas import (
     JobResponse,
     JobUpdateRequest,
 )
-from app.auth.dependencies import get_current_user, require_role
+from app.auth.dependencies import Editor, get_current_user
 from app.core.jd_requirements import extract_job_requirements
+from app.core.privacy import erase_resumes
 from app.core.taxonomy import SkillTaxonomy
 from app.db.models import AuditLog, Evaluation, Job, Resume, User
 from app.db.session import get_db
@@ -58,7 +59,7 @@ async def extract_requirements_endpoint(
 @router.post("/", response_model=JobResponse, status_code=status.HTTP_201_CREATED)
 async def create_job(
     payload: JobCreateRequest,
-    current_user: Annotated[User, Depends(require_role(["recruiter", "admin"]))],
+    current_user: Editor,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> JobResponse:
     """Create job requisition, extract structured requirements, and initialize scoring weights."""
@@ -187,7 +188,7 @@ async def get_job(
 async def update_job(
     job_id: str,
     payload: JobUpdateRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Editor,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> JobResponse:
     """Update job requisition title, text, weights, or status. Cross-user access returns 404."""
@@ -238,10 +239,10 @@ async def update_job(
 @router.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_job(
     job_id: str,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Editor,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
-    """Delete job requisition. Cross-user access returns 404."""
+    """Delete a job with every candidate, file and draft in it. Cross-user access returns 404."""
     result = await db.execute(select(Job).where(Job.id == job_id, Job.user_id == current_user.id))
     job = result.scalar_one_or_none()
     if job is None:
@@ -249,6 +250,9 @@ async def delete_job(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Job requisition '{job_id}' not found",
         )
+
+    resume_ids = (await db.execute(select(Resume.id).where(Resume.job_id == job.id))).scalars()
+    await erase_resumes(db, resume_ids.all())
 
     audit = AuditLog(
         user_id=current_user.id,
@@ -258,5 +262,7 @@ async def delete_job(
         details_json={"deleted_title": job.title},
     )
     db.add(audit)
+    # Read again: the candidates are gone, and deleting needs the job's remaining links.
+    await db.refresh(job, ["resumes", "evaluations"])
     await db.delete(job)
     await db.commit()

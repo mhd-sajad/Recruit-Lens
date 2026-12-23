@@ -20,8 +20,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.schemas import ResumeResponse
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import Blind, Editor, get_current_user
 from app.config import settings
+from app.core.privacy import erase_resumes
 from app.core.storage import get_storage_backend
 from app.db.models import AuditLog, BackgroundTask, Job, Resume, User
 from app.db.session import get_db
@@ -34,7 +35,7 @@ router = APIRouter(prefix="/resumes", tags=["Resumes"])
 async def upload_resumes(
     job_id: str,
     background_tasks: BackgroundTasks,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Editor,
     db: Annotated[AsyncSession, Depends(get_db)],
     files: list[UploadFile] = File(...),
 ) -> dict[str, Any]:
@@ -138,6 +139,7 @@ async def list_resumes_for_job(
     job_id: str,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    is_blind: Blind,
 ) -> list[ResumeResponse]:
     """Retrieve all uploaded resumes for a job requisition with signed download URLs."""
     # Cross-user returns 404
@@ -160,16 +162,18 @@ async def list_resumes_for_job(
     responses: list[ResumeResponse] = []
     for r in resumes:
         signed_url = None
-        try:
-            signed_url = await storage.get_signed_url(r.storage_path, expires_in_seconds=3600)
-        except Exception:
-            pass
+        # The original file shows the name, so blind review gets no link to it.
+        if not is_blind:
+            try:
+                signed_url = await storage.get_signed_url(r.storage_path, expires_in_seconds=3600)
+            except Exception:
+                pass
 
         responses.append(
             ResumeResponse(
                 id=r.id,
                 job_id=r.job_id,
-                filename=r.filename,
+                filename=f"resume_{r.id[-4:]}" if is_blind else r.filename,
                 file_hash=r.file_hash,
                 status=r.status,
                 storage_backend=r.storage_backend,
@@ -178,6 +182,31 @@ async def list_resumes_for_job(
             )
         )
     return responses
+
+
+@router.delete("/{resume_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_resume(
+    resume_id: str,
+    current_user: Editor,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    """Erase a candidate by resume, including one that could not be read and has no evaluation."""
+    resume = await db.scalar(
+        select(Resume).where(Resume.id == resume_id, Resume.user_id == current_user.id)
+    )
+    if resume is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found")
+    db.add(
+        AuditLog(
+            user_id=current_user.id,
+            action="hard_delete_candidate",
+            target_type="resume",
+            target_id=resume.id,
+            details_json={"job_id": resume.job_id},
+        )
+    )
+    await erase_resumes(db, [resume.id])
+    await db.commit()
 
 
 @router.get("/download/{file_path:path}")

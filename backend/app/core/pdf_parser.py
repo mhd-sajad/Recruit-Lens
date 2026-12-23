@@ -10,7 +10,7 @@ import pdfplumber
 from pypdf import PdfReader
 
 from app.core.education_extractor import extract_education_entries
-from app.core.experience_extractor import extract_structured_experiences
+from app.core.experience_extractor import COMMON_TITLE_MARKERS, extract_structured_experiences
 from app.core.models import ContactPII, ResumeParseResult
 
 logger = logging.getLogger(__name__)
@@ -96,7 +96,10 @@ NEGATIVE_SIGNALS = [
 
 
 EMAIL_REGEX = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-PHONE_REGEX = re.compile(r"(?:\+?\d{1,3}[-.\s]?)?\(?\b\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b")
+PHONE_REGEX = re.compile(
+    r"(?:\+?\d{1,3}[-.\s]?)?\(?\b\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b"
+    r"|\+\d[\d\s().-]{7,16}\d\b|\b\d{5}[\s-]\d{5}\b"
+)
 LINK_REGEX = re.compile(r"https?://(?:www\.)?[a-zA-Z0-9./\-_]+")
 
 
@@ -130,7 +133,7 @@ def parse_resume_pdf(pdf_path: str | Path, resume_id: str | None = None) -> Resu
     pii, scoring_text = extract_and_isolate_pii(raw_text)
 
     # 6. Segment text into canonical sections
-    sections = segment_sections(raw_text)
+    sections = segment_sections(split_contact_block(raw_text)[1])
 
     # 7. Extract structured experiences and educations
     experiences = extract_structured_experiences(sections.get("experience", raw_text))
@@ -402,7 +405,9 @@ def extract_and_isolate_pii(text: str) -> tuple[ContactPII, str]:
         if any(h in line.lower() for h in ("resume", "curriculum", "vitae", "summary", "profile")):
             continue
         words = line.split()
-        if 2 <= len(words) <= 4 and all(re.match(r"^[A-Za-z.'-]+$", w) for w in words):
+        if any(w.lower().strip(".") in COMMON_TITLE_MARKERS for w in words):
+            continue
+        if 2 <= len(words) <= 5 and all(re.match(r"^[^\W\d_][\w.'’-]*$", w) for w in words):
             candidate_name = line
             break
 
@@ -425,35 +430,42 @@ def extract_and_isolate_pii(text: str) -> tuple[ContactPII, str]:
     return pii, sanitized
 
 
+def _section_for(line: str) -> str | None:
+    """Name of the section this line introduces, if it is a section header."""
+    header = re.sub(r"[:\-_|•*]", "", line.strip().lower()).strip()
+    if len(header) >= 45:
+        return None
+    for section, names in SECTION_HEADERS.items():
+        if any(header == n or header.startswith(n + " ") for n in names):
+            return section
+    return None
+
+
+def split_contact_block(text: str) -> tuple[str, str]:
+    """Split off the name and contact lines above the first section or first full sentence."""
+    lines = text.split("\n")
+    seen = 0
+    for i, line in enumerate(lines):
+        if not line.strip():
+            continue
+        has_contact = EMAIL_REGEX.search(line) or PHONE_REGEX.search(line)
+        if _section_for(line) or seen == 8 or (len(line.split()) > 8 and not has_contact):
+            return "\n".join(lines[:i]), "\n".join(lines[i:])
+        seen += 1
+    return text, ""
+
+
 def segment_sections(text: str) -> dict[str, str]:
     """Segment raw resume text into named section blocks based on header matches."""
-    lines = text.split("\n")
     sections: dict[str, list[str]] = {}
     current_section = "summary"
-    sections[current_section] = []
 
-    # Map header strings to section keys
-    header_map: dict[str, str] = {}
-    for sec_key, headers in SECTION_HEADERS.items():
-        for h in headers:
-            header_map[h] = sec_key
-
-    for line in lines:
-        stripped = line.strip().lower()
-        cleaned_header = re.sub(r"[:\-_|•*]", "", stripped).strip()
-
-        matched_section = None
-        for h_str, sec_key in header_map.items():
-            if cleaned_header == h_str or cleaned_header.startswith(h_str + " "):
-                matched_section = sec_key
-                break
-
-        if matched_section and len(cleaned_header) < 45:
-            current_section = matched_section
-            if current_section not in sections:
-                sections[current_section] = []
+    for line in text.split("\n"):
+        section = _section_for(line)
+        if section:
+            current_section = section
         else:
-            sections[current_section].append(line)
+            sections.setdefault(current_section, []).append(line)
 
     return {k: "\n".join(v).strip() for k, v in sections.items() if "\n".join(v).strip()}
 

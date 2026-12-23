@@ -11,6 +11,7 @@ from app.core.embeddings import ONNXEmbedder
 from app.core.features import extract_candidate_features
 from app.core.jd_requirements import JobRequirements
 from app.core.pdf_parser import parse_resume_pdf
+from app.core.privacy import candidate_code, contact_details
 from app.core.resume_chunker import chunk_resume
 from app.core.scoring import WeightedBaselineScorer
 from app.core.storage import get_storage_backend
@@ -340,6 +341,10 @@ async def process_batch_ingestion(task_id: str) -> None:
                 if resume_db:
                     resume_db.status = "parsed"
                     resume_db.raw_text = pdf_result.raw_text
+                    resume_db.parse_result_json = {
+                        "pii": pdf_result.pii.model_dump(),
+                        "title": next((e.title for e in pdf_result.experiences if e.title), None),
+                    }
 
                 # Update task progress
                 task_db = await db.get(BackgroundTask, task_id)
@@ -406,11 +411,7 @@ async def generate_on_demand_llm_text(evaluation_id: str, user_id: str | None = 
         job = job_res.scalar_one_or_none()
         resume_res = await db.execute(select(Resume).where(Resume.id == evaluation.resume_id))
         resume = resume_res.scalar_one_or_none()
-        cand_name = None
-        if resume and resume.parse_result_json:
-            cand_name = resume.parse_result_json.get("name")
-        if not cand_name:
-            cand_name = f"Candidate #{evaluation.resume_id[:4]}"
+        cand_name = contact_details(resume).name or candidate_code(evaluation.id)
 
         # Reconstruct packet
         breakdown = evaluation.breakdown_json

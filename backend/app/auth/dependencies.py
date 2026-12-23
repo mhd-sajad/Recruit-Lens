@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Security, status
+from fastapi import Depends, HTTPException, Query, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -81,3 +81,27 @@ def require_role(allowed_roles: list[str]) -> Callable[[User], User]:
         return user
 
     return role_checker
+
+
+# Reviewers can read and give interview feedback; changing anything else needs one of these roles.
+Editor = Annotated[User, Depends(require_role(["recruiter", "admin"]))]
+
+
+def blind_mode(
+    user: Annotated[User, Depends(get_current_user)],
+    blind_mode: bool = Query(False, description="Hide who the candidate is"),
+) -> bool:
+    """Blind review is on when the user's saved setting or the request asks for it."""
+    return blind_mode or bool(user.settings_json.get("blind_mode_enabled"))
+
+
+Blind = Annotated[bool, Depends(blind_mode)]
+
+
+def identity_visible(blind: Blind) -> None:
+    """Writing to a candidate needs their name, so it cannot be done during blind review."""
+    if blind:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Turn off blind review in Settings to work on emails.",
+        )

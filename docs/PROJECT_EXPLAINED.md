@@ -1065,6 +1065,14 @@ older entry above, this log is right.
 - **How it helps:** Security fixes can be installed as they appear, without a large jump first.
 - **Alternatives rejected:** Fixing only the reported packages (the fixes need the new major versions anyway); Python 3.14 (3.13 is supported until 2029 and more widely tested).
 
+### Checkpoint 2: True delete and blind review
+- **What it is:** Deleting a candidate or a job removes the file, the text, the passages, the drafts, the notes and the saved AI answers. Blind review hides the person on every response, and the setting is saved.
+- **Why:** Deleting used to leave the resume row and its passages behind, and could remove a file that another candidate still used. Blind review still sent the name inside email drafts, resume text and quotes, and was forgotten when the app restarted.
+- **How it works:** `app/core/privacy.py` is the only place that erases or hides. It deletes files first, so a failure can be retried. Audit entries stay as a record that something happened, with their details emptied. The contact lines at the top of a resume are never used as evidence. Blind review removes full names, first or last names alone, emails, phone numbers, links, addresses and universities, and it blocks work on emails, which need a name. Reviewers can read and give feedback, but cannot change or delete.
+- **How it helps:** You can honour a deletion request, and a blind review is actually blind.
+- **Known limits:** Backups made earlier still contain a deleted candidate. A name that the reader does not find can still appear lower down in the text. Deleting one candidate clears all saved AI answers, which are then written again when needed.
+- **Alternatives rejected:** Hiding deleted candidates with a flag (the data is still there); redacting only in the browser (the name still leaves the server).
+
 ---
 
 ## 5. Five-Minute Interactive Demo Script & Technical Presentation Guide

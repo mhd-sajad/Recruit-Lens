@@ -7,7 +7,8 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.schemas import AuditLogResponse
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import Blind, get_current_user
+from app.core.privacy import PERSONAL_AUDIT_KEYS
 from app.db.models import AuditLog, Evaluation, User
 from app.db.session import get_db
 
@@ -19,6 +20,7 @@ router = APIRouter(prefix="/audit-logs", tags=["Audit Logs"])
 async def list_audit_logs(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    is_blind: Blind,
     target_id: str | None = Query(None, description="Filter by target object ID"),
     target_type: str | None = Query(None, description="Filter by target type"),
     action: str | None = Query(None, description="Filter by action name"),
@@ -52,4 +54,8 @@ async def list_audit_logs(
 
     result = await db.execute(query)
     logs = result.scalars().all()
-    return [AuditLogResponse.model_validate(log) for log in logs]
+    entries = [AuditLogResponse.model_validate(log) for log in logs]
+    if is_blind:
+        for entry in entries:
+            entry.details = {k: v for k, v in entry.details.items() if k not in PERSONAL_AUDIT_KEYS}
+    return entries

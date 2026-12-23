@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.privacy import contact_details
 from app.db.models import Evaluation, EvidenceChunkModel, Resume
 from app.llm.critique import (
     extract_citations,
@@ -98,7 +99,7 @@ async def answer_copilot_query(
     start_time = time.perf_counter()
 
     # 1. Neutralize prompt injections in the incoming recruiter query
-    clean_query, injection_detected = detect_and_neutralize_injections(query)
+    clean_query, _ = detect_and_neutralize_injections(query)
 
     # 2. Locate evaluation and resume
     eval_stmt = (
@@ -150,6 +151,8 @@ async def answer_copilot_query(
             for i, line in enumerate(lines[:10])
         ]
 
+    pii = contact_details(evaluation.resume)
+
     # 3. Retrieve and rank relevant chunks for the query
     query_tokens = _tokenize(clean_query)
     scored_chunks: list[tuple[float, str, str, str]] = []  # score, chunk_id, section, text
@@ -158,7 +161,7 @@ async def answer_copilot_query(
         c_id = f"c_{i:02d}"
         c_text = chunk.text
         if blind_mode:
-            c_text = redact_pii_blind_mode(c_text)
+            c_text = redact_pii_blind_mode(c_text, pii)
         rel_score = score_chunk_relevance(query_tokens, c_text)
         scored_chunks.append((rel_score, c_id, chunk.section, c_text))
 

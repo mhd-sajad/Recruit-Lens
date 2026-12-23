@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.schemas import CopilotQueryRequest, CopilotQueryResponse
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import Blind, get_current_user
 from app.db.models import User
 from app.db.session import get_db
 from app.llm.copilot import answer_copilot_query
@@ -21,6 +21,7 @@ async def query_copilot(
     payload: CopilotQueryRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    is_blind: Blind = False,
 ) -> CopilotQueryResponse:
     """
     Execute grounded Q&A over candidate resume evidence.
@@ -38,6 +39,6 @@ async def query_copilot(
         candidate_id=payload.candidate_id,
         user_id=current_user.id,
         db=db,
-        blind_mode=payload.blind_mode,
+        blind_mode=payload.blind_mode or is_blind,
     )
     return response

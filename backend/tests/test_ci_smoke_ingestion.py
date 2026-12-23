@@ -270,7 +270,7 @@ async def test_ci_smoke_ingestion_ranking_order_and_leak_defense(
             assert be["candidate_name"].startswith("Candidate #"), (
                 f"Candidate name not redacted in blind mode: {be['candidate_name']}"
             )
-            assert be["candidate_filename"].startswith("candidate_"), (
+            assert be["candidate_filename"].startswith("Candidate #"), (
                 f"Candidate filename not redacted in blind mode: {be['candidate_filename']}"
             )
             assert "Jane" not in be["candidate_name"]

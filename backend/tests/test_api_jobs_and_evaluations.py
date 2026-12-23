@@ -152,7 +152,7 @@ async def test_recruiter_decision_workflow_state_machine_and_audit() -> None:
                 job_id=job.id,
                 filename="=cmd|' /C calc'!A0.pdf",  # Formula injection attempt in filename
                 file_hash="fakehash123",
-                storage_path="/fake/path.pdf",
+                storage_path="fake/path.pdf",
                 status="scored",
             )
             db.add(resume)

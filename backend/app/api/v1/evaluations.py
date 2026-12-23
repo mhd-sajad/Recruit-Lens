@@ -13,7 +13,6 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.v1.auth import _USER_SETTINGS
 from app.api.v1.schemas import (
     EmailDraftResponse,
     EmailSendResponse,
@@ -28,9 +27,15 @@ from app.api.v1.schemas import (
     WhatIfRequest,
     WhatIfResponse,
 )
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import Blind, Editor, get_current_user, identity_visible
 from app.config import settings
-from app.core.storage import get_storage_backend
+from app.core.privacy import (
+    blind,
+    blind_resume_text,
+    candidate_code,
+    contact_details,
+    erase_resumes,
+)
 from app.db.models import (
     AuditLog,
     DecisionRecord,
@@ -42,7 +47,6 @@ from app.db.models import (
     User,
 )
 from app.db.session import get_db
-from app.llm.guardrails import redact_pii_blind_mode
 from app.worker.tasks import generate_on_demand_llm_text
 
 router = APIRouter(prefix="/evaluations", tags=["Evaluations"])
@@ -61,6 +65,42 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
 }
 
 
+async def _get_evaluation(
+    db: AsyncSession, user: User, evaluation_id: str, *load: Any
+) -> Evaluation:
+    """The user's own evaluation, or 404 (also for one that belongs to somebody else)."""
+    evaluation = await db.scalar(
+        select(Evaluation)
+        .options(*load)
+        .where(Evaluation.id == evaluation_id, Evaluation.user_id == user.id)
+    )
+    if evaluation is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Evaluation '{evaluation_id}' not found",
+        )
+    return evaluation
+
+
+async def _get_email(db: AsyncSession, user: User, email_id: str) -> EmailRecord:
+    email = await db.scalar(
+        select(EmailRecord).where(EmailRecord.id == email_id, EmailRecord.user_id == user.id)
+    )
+    if email is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Email record '{email_id}' not found"
+        )
+    return email
+
+
+def _candidate_name(evaluation: Evaluation, is_blind: bool) -> str:
+    """Name on the resume, else the file name, else a code. Always the code in blind review."""
+    resume = evaluation.resume
+    if is_blind or resume is None:
+        return candidate_code(evaluation.id)
+    return contact_details(resume).name or resume.filename or candidate_code(evaluation.id)
+
+
 def sanitize_csv_cell(value: Any) -> str:
     """Protect against CSV formula injection attacks (=, +, -, @, tab, CR)."""
     val_str = str(value or "")
@@ -74,9 +114,9 @@ async def list_evaluations_for_job(
     job_id: str,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    is_blind: Blind,
     tier: str | None = Query(None, description="Filter by fit tier"),
     stage: str | None = Query(None, description="Filter by workflow stage"),
-    blind_mode: bool = Query(False, description="Redact PII for blind mode review"),
 ) -> list[EvaluationSummaryResponse]:
     """Retrieve ranked candidate evaluation list for a specific job requisition. Cross-user returns 404."""
     # Verify Job ownership
@@ -86,9 +126,6 @@ async def list_evaluations_for_job(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Job requisition '{job_id}' not found",
         )
-
-    stored_settings = _USER_SETTINGS.get(current_user.id, {})
-    is_blind = blind_mode or stored_settings.get("blind_mode_enabled", False)
 
     query = (
         select(Evaluation)
@@ -105,8 +142,6 @@ async def list_evaluations_for_job(
     result = await db.execute(query)
     evaluations = result.scalars().all()
 
-    import re
-
     summary_list: list[EvaluationSummaryResponse] = []
     for ev in evaluations:
         breakdown = ev.breakdown_json or {}
@@ -122,30 +157,8 @@ async def list_evaluations_for_job(
         # Experience duration
         cand_years = exp_data.get("years")
 
-        # Extract name and title (redacted if blind mode is active)
-        cand_code = ev.id.replace("-", "")[-4:].upper()
-        if is_blind:
-            raw_name = f"Candidate #{cand_code}"
-            filename = f"candidate_{cand_code.lower()}.pdf"
-            raw_title = "Applicant"
-        else:
-            filename = ev.resume.filename if ev.resume else ""
-            raw_name = None
-            raw_title = None
-            if ev.resume and ev.resume.parse_result_json:
-                raw_name = ev.resume.parse_result_json.get("name")
-                raw_title = ev.resume.parse_result_json.get("title")
-
-            if not raw_name and filename:
-                clean = filename.rsplit(".", 1)[0]
-                clean = re.sub(
-                    r"\b(cv|resume|ai_engineer|backend|dev|senior|staff)\b",
-                    "",
-                    clean,
-                    flags=re.IGNORECASE,
-                )
-                clean = re.sub(r"[\(_\-\d\)]+", " ", clean).strip()
-                raw_name = clean.title() if clean else "Applicant"
+        title = (ev.resume.parse_result_json or {}).get("title")
+        pii = contact_details(ev.resume)
 
         # Extract rejection/override reasons
         override_reason = breakdown.get("override_reason")
@@ -160,7 +173,7 @@ async def list_evaluations_for_job(
                 id=ev.id,
                 resume_id=ev.resume_id,
                 job_id=ev.job_id,
-                candidate_filename=filename or "Unknown",
+                candidate_filename=candidate_code(ev.id) if is_blind else ev.resume.filename,
                 total_score=ev.total_score,
                 tier=ev.tier,
                 confidence=ev.confidence,
@@ -168,8 +181,8 @@ async def list_evaluations_for_job(
                 explanation_type=ev.explanation_type,
                 llm_generated=ev.llm_generated,
                 created_at=ev.created_at,
-                candidate_name=raw_name,
-                candidate_title=raw_title,
+                candidate_name=_candidate_name(ev, is_blind),
+                candidate_title=blind(title, pii) if is_blind else title,
                 years_experience=float(cand_years) if cand_years is not None else None,
                 must_have_coverage=coverage_str,
                 matched_skills=matched,
@@ -259,63 +272,25 @@ async def get_evaluation_detail(
     evaluation_id: str,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
-    blind_mode: bool = Query(False, description="Redact PII for blind mode review"),
+    is_blind: Blind,
 ) -> EvaluationDetailResponse:
     """Retrieve comprehensive candidate dossier. Cross-user returns 404."""
-    query = (
-        select(Evaluation)
-        .options(selectinload(Evaluation.resume).selectinload(Resume.chunks))
-        .where(Evaluation.id == evaluation_id, Evaluation.user_id == current_user.id)
+    ev = await _get_evaluation(
+        db, current_user, evaluation_id, selectinload(Evaluation.resume).selectinload(Resume.chunks)
     )
-    result = await db.execute(query)
-    ev = result.scalar_one_or_none()
-    if ev is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Candidate evaluation '{evaluation_id}' not found",
-        )
 
-    stored_settings = _USER_SETTINGS.get(current_user.id, {})
-    is_blind = blind_mode or stored_settings.get("blind_mode_enabled", False)
-    cand_code = ev.id.replace("-", "")[-4:].upper()
-
-    raw_text = ""
-    citations: list[dict[str, Any]] = []
-    if ev.resume:
-        raw_text = ev.resume.raw_text or ""
-        if ev.resume.chunks:
-            for c in sorted(ev.resume.chunks, key=lambda ch: ch.chunk_index):
-                snippet = redact_pii_blind_mode(c.text) if is_blind else c.text
-                citations.append(
-                    {
-                        "id": f"c_{c.chunk_index:02d}",
-                        "section": c.section or "EXPERIENCE",
-                        "text_snippet": snippet,
-                        "char_start": c.char_start,
-                        "char_end": c.char_end,
-                    }
-                )
-
-    if not citations and raw_text:
-        paras = [p.strip() for p in raw_text.split("\n\n") if len(p.strip()) > 30]
-        for idx, p in enumerate(paras[:5]):
-            snippet = redact_pii_blind_mode(p[:250]) if is_blind else p[:250]
-            citations.append(
-                {
-                    "id": f"c_{idx + 1:02d}",
-                    "section": "RESUME EVIDENCE",
-                    "text_snippet": snippet,
-                    "char_start": 0,
-                    "char_end": len(snippet),
-                }
-            )
-
-    display_filename = (
-        f"candidate_{cand_code.lower()}.pdf"
-        if is_blind
-        else (ev.resume.filename if ev.resume else "Unknown")
-    )
-    display_raw_text = redact_pii_blind_mode(raw_text) if is_blind else raw_text
+    pii = contact_details(ev.resume)
+    raw_text = ev.resume.raw_text or ""
+    citations = [
+        {
+            "id": f"c_{c.chunk_index:02d}",
+            "section": c.section,
+            "text_snippet": c.text,
+            "char_start": c.char_start,
+            "char_end": c.char_end,
+        }
+        for c in sorted(ev.resume.chunks, key=lambda ch: ch.chunk_index)
+    ]
 
     bdown = ev.breakdown_json or {}
     override_reason = bdown.get("override_reason")
@@ -325,12 +300,12 @@ async def get_evaluation_detail(
             f"Calibrated match score ({ev.total_score:.0%}) falls below the minimum consideration threshold (30%)."
         )
 
-    return EvaluationDetailResponse(
+    detail = EvaluationDetailResponse(
         id=ev.id,
         user_id=ev.user_id,
         job_id=ev.job_id,
         resume_id=ev.resume_id,
-        candidate_filename=display_filename,
+        candidate_filename=candidate_code(ev.id) if is_blind else ev.resume.filename,
         total_score=ev.total_score,
         tier=ev.tier,
         confidence=ev.confidence,
@@ -346,29 +321,32 @@ async def get_evaluation_detail(
         updated_at=ev.updated_at,
         override_reason=override_reason,
         rejection_reason=rejection_reason,
-        raw_text=display_raw_text,
+        raw_text=blind_resume_text(raw_text, pii) if is_blind else raw_text,
         citations=citations,
     )
+    if is_blind:
+        for field in (
+            "breakdown",
+            "explanation",
+            "interview_questions",
+            "email_drafts",
+            "citations",
+            "override_reason",
+            "rejection_reason",
+        ):
+            setattr(detail, field, blind(getattr(detail, field), pii))
+    return detail
 
 
 @router.post("/{evaluation_id}/stage", response_model=StageTransitionResponse)
 async def transition_candidate_stage(
     evaluation_id: str,
     payload: StageTransitionRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Editor,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StageTransitionResponse:
     """Transition candidate workflow stage according to validated state machine."""
-    query = select(Evaluation).where(
-        Evaluation.id == evaluation_id, Evaluation.user_id == current_user.id
-    )
-    result = await db.execute(query)
-    ev = result.scalar_one_or_none()
-    if ev is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Candidate evaluation '{evaluation_id}' not found",
-        )
+    ev = await _get_evaluation(db, current_user, evaluation_id)
 
     current_stage = ev.stage
     target_stage = payload.to_stage
@@ -402,7 +380,6 @@ async def transition_candidate_stage(
         details_json={
             "from_stage": current_stage,
             "to_stage": target_stage,
-            "notes": payload.notes,
             "decision_id": decision.id,
         },
     )
@@ -428,17 +405,7 @@ async def submit_interview_feedback(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> InterviewFeedbackResponse:
     """Submit post-interview structured scorecard and feedback."""
-    res = await db.execute(
-        select(Evaluation).where(
-            Evaluation.id == evaluation_id, Evaluation.user_id == current_user.id
-        )
-    )
-    ev = res.scalar_one_or_none()
-    if ev is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Evaluation '{evaluation_id}' not found",
-        )
+    ev = await _get_evaluation(db, current_user, evaluation_id)
 
     feedback = InterviewFeedbackRecord(
         user_id=current_user.id,
@@ -478,6 +445,7 @@ async def list_interview_feedback(
     evaluation_id: str,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    is_blind: Blind,
 ) -> list[InterviewFeedbackResponse]:
     """Retrieve all interview feedback scorecards for an evaluation."""
     res = await db.execute(
@@ -489,7 +457,14 @@ async def list_interview_feedback(
         .order_by(InterviewFeedbackRecord.created_at.desc())
     )
     records = res.scalars().all()
-    return [InterviewFeedbackResponse.model_validate(r) for r in records]
+    feedback = [InterviewFeedbackResponse.model_validate(r) for r in records]
+    if is_blind:
+        ev = await _get_evaluation(db, current_user, evaluation_id, selectinload(Evaluation.resume))
+        pii = contact_details(ev.resume)
+        for item in feedback:
+            for field in ("strengths", "concerns", "notes"):
+                setattr(item, field, blind(getattr(item, field), pii))
+    return feedback
 
 
 @router.get("/{evaluation_id}/emails", response_model=list[EmailDraftResponse])
@@ -497,6 +472,7 @@ async def list_candidate_emails(
     evaluation_id: str,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    is_blind: Blind,
 ) -> list[EmailDraftResponse]:
     """List all email drafts and delivery statuses for candidate."""
     res = await db.execute(
@@ -508,28 +484,30 @@ async def list_candidate_emails(
         .order_by(EmailRecord.created_at.desc())
     )
     emails = res.scalars().all()
-    return [EmailDraftResponse.model_validate(e) for e in emails]
+    drafts = [EmailDraftResponse.model_validate(e) for e in emails]
+    if is_blind:
+        ev = await _get_evaluation(db, current_user, evaluation_id, selectinload(Evaluation.resume))
+        pii = contact_details(ev.resume)
+        for draft in drafts:
+            draft.recipient_email = ""
+            draft.subject = blind(draft.subject, pii)
+            draft.body = blind(draft.body, pii)
+    return drafts
 
 
-@router.put("/emails/{email_id}", response_model=EmailDraftResponse)
+@router.put(
+    "/emails/{email_id}",
+    response_model=EmailDraftResponse,
+    dependencies=[Depends(identity_visible)],
+)
 async def update_email_draft(
     email_id: str,
     payload: EmailUpdateRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Editor,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> EmailDraftResponse:
     """Edit email draft subject or body. Must be in draft status."""
-    res = await db.execute(
-        select(EmailRecord).where(
-            EmailRecord.id == email_id, EmailRecord.user_id == current_user.id
-        )
-    )
-    email = res.scalar_one_or_none()
-    if email is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Email record '{email_id}' not found",
-        )
+    email = await _get_email(db, current_user, email_id)
     if email.status != "draft":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -546,24 +524,18 @@ async def update_email_draft(
     return EmailDraftResponse.model_validate(email)
 
 
-@router.post("/emails/{email_id}/approve", response_model=EmailDraftResponse)
+@router.post(
+    "/emails/{email_id}/approve",
+    response_model=EmailDraftResponse,
+    dependencies=[Depends(identity_visible)],
+)
 async def approve_email_draft(
     email_id: str,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Editor,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> EmailDraftResponse:
     """Approve email draft for sending. A draft must be approved before sending."""
-    res = await db.execute(
-        select(EmailRecord).where(
-            EmailRecord.id == email_id, EmailRecord.user_id == current_user.id
-        )
-    )
-    email = res.scalar_one_or_none()
-    if email is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Email record '{email_id}' not found",
-        )
+    email = await _get_email(db, current_user, email_id)
     if email.status != "draft":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -578,7 +550,7 @@ async def approve_email_draft(
         action="approve_email",
         target_type="email",
         target_id=email.id,
-        details_json={"recipient": email.recipient_email, "type": email.email_type},
+        details_json={"type": email.email_type},
     )
     db.add(audit)
     await db.commit()
@@ -586,24 +558,18 @@ async def approve_email_draft(
     return EmailDraftResponse.model_validate(email)
 
 
-@router.post("/emails/{email_id}/send", response_model=EmailSendResponse)
+@router.post(
+    "/emails/{email_id}/send",
+    response_model=EmailSendResponse,
+    dependencies=[Depends(identity_visible)],
+)
 async def send_approved_email(
     email_id: str,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Editor,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> EmailSendResponse:
     """Send an approved email draft. Enforces approval rule, daily cap, dry-run, and audit log."""
-    res = await db.execute(
-        select(EmailRecord).where(
-            EmailRecord.id == email_id, EmailRecord.user_id == current_user.id
-        )
-    )
-    email = res.scalar_one_or_none()
-    if email is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Email record '{email_id}' not found",
-        )
+    email = await _get_email(db, current_user, email_id)
 
     # 1. Rule: Draft MUST be approved before sending
     if email.status != "approved":
@@ -639,9 +605,8 @@ async def send_approved_email(
         target_type="email",
         target_id=email.id,
         details_json={
-            "recipient": email.recipient_email,
             "dry_run": settings.EMAIL_DRY_RUN,
-            "subject": email.subject,
+            "type": email.email_type,
         },
     )
     db.add(audit)
@@ -666,17 +631,7 @@ async def what_if_analysis(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> WhatIfResponse:
     """Run what-if sensitivity recalculation without modifying the database."""
-    res = await db.execute(
-        select(Evaluation).where(
-            Evaluation.id == evaluation_id, Evaluation.user_id == current_user.id
-        )
-    )
-    ev = res.scalar_one_or_none()
-    if ev is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Evaluation '{evaluation_id}' not found",
-        )
+    ev = await _get_evaluation(db, current_user, evaluation_id)
 
     # Extract stored features
     breakdown = ev.breakdown_json
@@ -734,29 +689,11 @@ async def what_if_analysis(
 @router.delete("/{evaluation_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_candidate_evaluation(
     evaluation_id: str,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Editor,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     """Hard delete candidate evaluation, resume file, and chunks (GDPR / compliance)."""
-    res = await db.execute(
-        select(Evaluation)
-        .options(selectinload(Evaluation.resume))
-        .where(Evaluation.id == evaluation_id, Evaluation.user_id == current_user.id)
-    )
-    ev = res.scalar_one_or_none()
-    if ev is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Evaluation '{evaluation_id}' not found",
-        )
-
-    # Delete storage file
-    if ev.resume:
-        storage = get_storage_backend()
-        try:
-            await storage.delete_file(ev.resume.storage_path)
-        except Exception:
-            pass
+    ev = await _get_evaluation(db, current_user, evaluation_id, selectinload(Evaluation.resume))
 
     # Audit log before deletion
     audit = AuditLog(
@@ -764,18 +701,18 @@ async def delete_candidate_evaluation(
         action="hard_delete_candidate",
         target_type="evaluation",
         target_id=ev.id,
-        details_json={"resume_id": ev.resume_id, "job_id": ev.job_id},
+        details_json={"job_id": ev.job_id},
     )
     db.add(audit)
 
-    await db.delete(ev)
+    await erase_resumes(db, [ev.resume_id])
     await db.commit()
 
 
 @router.delete("/{evaluation_id}/hard-delete", status_code=status.HTTP_200_OK)
 async def hard_delete_candidate(
     evaluation_id: str,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Editor,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, str]:
     """GDPR hard delete endpoint returning explicit purged confirmation."""
@@ -788,29 +725,23 @@ async def export_candidate_data(
     evaluation_id: str,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    is_blind: Blind,
 ) -> dict[str, Any]:
     """Export complete candidate dossier bundle for data portability."""
-    res = await db.execute(
-        select(Evaluation)
-        .options(
-            selectinload(Evaluation.resume),
-            selectinload(Evaluation.decisions),
-            selectinload(Evaluation.feedback),
-            selectinload(Evaluation.emails),
-        )
-        .where(Evaluation.id == evaluation_id, Evaluation.user_id == current_user.id)
+    ev = await _get_evaluation(
+        db,
+        current_user,
+        evaluation_id,
+        selectinload(Evaluation.resume),
+        selectinload(Evaluation.decisions),
+        selectinload(Evaluation.feedback),
+        selectinload(Evaluation.emails),
     )
-    ev = res.scalar_one_or_none()
-    if ev is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Evaluation '{evaluation_id}' not found",
-        )
 
-    return {
+    dossier = {
         "candidate_id": ev.id,
         "resume_id": ev.resume_id,
-        "filename": ev.resume.filename if ev.resume else "Unknown",
+        "filename": candidate_code(ev.id) if is_blind else ev.resume.filename,
         "total_score": ev.total_score,
         "tier": ev.tier,
         "stage": ev.stage,
@@ -839,7 +770,7 @@ async def export_candidate_data(
         "emails": [
             {
                 "type": e.email_type,
-                "recipient": e.recipient_email,
+                "recipient": "" if is_blind else e.recipient_email,
                 "status": e.status,
                 "subject": e.subject,
                 "sent_at": e.sent_at.isoformat() if e.sent_at else None,
@@ -847,6 +778,7 @@ async def export_candidate_data(
             for e in ev.emails
         ],
     }
+    return blind(dossier, contact_details(ev.resume)) if is_blind else dossier
 
 
 @router.get("/job/{job_id}/export/csv")
@@ -854,6 +786,7 @@ async def export_candidates_csv(
     job_id: str,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    is_blind: Blind,
 ) -> StreamingResponse:
     """Export candidate evaluations to CSV with formula-injection protection."""
     job_res = await db.execute(select(Job).where(Job.id == job_id, Job.user_id == current_user.id))
@@ -875,7 +808,7 @@ async def export_candidates_csv(
     writer = csv.writer(output)
     writer.writerow(
         [
-            "Candidate Filename",
+            "Candidate",
             "Score",
             "Tier",
             "Stage",
@@ -891,7 +824,7 @@ async def export_candidates_csv(
         b = e.breakdown_json
         writer.writerow(
             [
-                sanitize_csv_cell(e.resume.filename if e.resume else "Unknown"),
+                sanitize_csv_cell(_candidate_name(e, is_blind)),
                 f"{e.total_score:.4f}",
                 sanitize_csv_cell(e.tier),
                 sanitize_csv_cell(e.stage),
@@ -916,6 +849,7 @@ async def export_shortlist_pdf(
     job_id: str,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    is_blind: Blind,
 ) -> Response:
     """Export PDF report of shortlisted candidates."""
     job_res = await db.execute(select(Job).where(Job.id == job_id, Job.user_id == current_user.id))
@@ -965,7 +899,7 @@ async def export_shortlist_pdf(
         if y < 60:
             c.showPage()
             y = 750
-        name = ev.resume.filename if ev.resume else "Unknown"
+        name = _candidate_name(ev, is_blind)
         c.drawString(50, y, name[:35])
         c.drawString(250, y, f"{ev.total_score:.4f}")
         c.drawString(330, y, ev.tier)
@@ -984,7 +918,7 @@ async def export_shortlist_pdf(
 @router.post("/{evaluation_id}/generate-llm")
 async def trigger_on_demand_llm(
     evaluation_id: str,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Editor,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
     """Generate LLM synthesized explanation, questions, and drafts with evidence hash caching."""
@@ -995,17 +929,7 @@ async def trigger_on_demand_llm(
             detail=f"Daily LLM token budget exceeded ({settings.DAILY_TOKEN_BUDGET} tokens/day)",
         )
 
-    res = await db.execute(
-        select(Evaluation).where(
-            Evaluation.id == evaluation_id, Evaluation.user_id == current_user.id
-        )
-    )
-    ev = res.scalar_one_or_none()
-    if ev is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Evaluation '{evaluation_id}' not found",
-        )
+    ev = await _get_evaluation(db, current_user, evaluation_id)
 
     success = await generate_on_demand_llm_text(evaluation_id)
     if not success:

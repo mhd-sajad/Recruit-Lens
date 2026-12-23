@@ -145,6 +145,13 @@ class LLMCache:
             )
             conn.commit()
 
+    def clear(self) -> None:
+        """Remove every saved answer, and the space it took in the file."""
+        with sqlite3.connect(str(self.db_path)) as conn:
+            conn.execute("DELETE FROM response_cache")
+            conn.commit()
+            conn.execute("VACUUM")
+
     def _make_key(
         self, model: str, system_prompt: str, user_prompt: str, temperature: float
     ) -> str:

@@ -35,6 +35,9 @@ class User(Base, TimestampMixin):
         String(50), default="recruiter", nullable=False
     )  # admin, recruiter, reviewer
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    settings_json: Mapped[dict[str, Any]] = mapped_column(
+        JSON_TYPE, default=dict, server_default="{}", nullable=False
+    )
     daily_token_usage: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_token_reset_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False

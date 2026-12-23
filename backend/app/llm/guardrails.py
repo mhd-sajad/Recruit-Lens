@@ -39,7 +39,13 @@ INJECTION_PATTERNS = [
 
 # Standard regexes for PII detection
 EMAIL_REGEX = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b")
-PHONE_REGEX = re.compile(r"(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b")
+PHONE_REGEX = re.compile(
+    r"(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b"
+    r"|\+\d[\d\s().-]{7,16}\d\b|\b\d{5}[\s-]\d{5}\b"
+)
+LINK_REGEX = re.compile(
+    r"(?i)(?:https?://|www\.)\S+|\b(?:linkedin|github|gitlab|facebook|twitter|x)\.com/\S+"
+)
 DOB_REGEX = re.compile(
     r"(?i)\b(?:dob|date\s+of\s+birth|born)\s*[:\-]?\s*(?:\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|[A-Za-z]+\s+\d{1,2},?\s+\d{4})\b"
 )
@@ -90,7 +96,9 @@ def redact_pii_blind_mode(
     Redact candidate PII for blind evaluation before sending to external LLM providers.
     Removes email, phone numbers, addresses, DOB, gender indicators, and explicit names.
     """
-    redacted = text
+    # Emails and links first, while they are still whole.
+    redacted = LINK_REGEX.sub("[LINK REDACTED]", text)
+    redacted = EMAIL_REGEX.sub("[EMAIL REDACTED]", redacted)
 
     # Redact explicit candidate name if available
     name_to_redact = candidate_name or (pii.name if pii else None)
@@ -98,9 +106,17 @@ def redact_pii_blind_mode(
         name_clean = name_to_redact.strip()
         name_pattern = re.compile(rf"\b{re.escape(name_clean)}\b", re.IGNORECASE)
         redacted = name_pattern.sub("[Candidate]", redacted)
-
-    # Redact email addresses
-    redacted = EMAIL_REGEX.sub("[EMAIL REDACTED]", redacted)
+        # First or last name alone. Only capitalised, so "will" or "may" in a sentence stays.
+        name_parts = [p.strip(".,'") for p in name_clean.split()]
+    elif pii and pii.email:
+        # No name found: the email address usually carries it.
+        name_parts = re.split(r"[^A-Za-z]+", pii.email.split("@")[0])
+    else:
+        name_parts = []
+    forms = {f for p in name_parts if len(p) > 2 for f in (p.title(), p.upper(), p)}
+    if forms:
+        alternatives = "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True))
+        redacted = re.sub(rf"\b(?:{alternatives})\b", "[Candidate]", redacted)
 
     # Redact phone numbers
     redacted = PHONE_REGEX.sub("[PHONE REDACTED]", redacted)

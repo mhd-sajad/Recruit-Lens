@@ -1,6 +1,6 @@
 """Authentication API endpoints: login, token refresh with rotation, and user profile."""
 
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select, update
@@ -220,47 +220,30 @@ async def get_current_user_profile(
     return UserResponse.model_validate(current_user)
 
 
-_USER_SETTINGS: dict[str, dict[str, Any]] = {}
+def _settings_response(user: User) -> UserSettingsResponse:
+    return UserSettingsResponse(
+        user_id=user.id, email=user.email, role=user.role, **user.settings_json
+    )
 
 
 @router.get("/settings", response_model=UserSettingsResponse)
 async def get_user_settings(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> UserSettingsResponse:
-    """Retrieve recruiter UI preferences, blind mode setting, and export options."""
-    stored = _USER_SETTINGS.get(current_user.id, {})
-    return UserSettingsResponse(
-        user_id=current_user.id,
-        email=current_user.email,
-        role=current_user.role,
-        blind_mode_enabled=stored.get("blind_mode_enabled", False),
-        dark_mode=stored.get("dark_mode", False),
-        export_anonymized=stored.get("export_anonymized", False),
-    )
+    """Retrieve the user's saved preferences."""
+    return _settings_response(current_user)
 
 
 @router.put("/settings", response_model=UserSettingsResponse)
 async def update_user_settings(
     payload: UserSettingsUpdate,
     current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> UserSettingsResponse:
-    """Update recruiter UI preferences, blind mode setting, and export options."""
-    stored = _USER_SETTINGS.setdefault(
-        current_user.id,
-        {"blind_mode_enabled": False, "dark_mode": False, "export_anonymized": False},
-    )
-    if payload.blind_mode_enabled is not None:
-        stored["blind_mode_enabled"] = payload.blind_mode_enabled
-    if payload.dark_mode is not None:
-        stored["dark_mode"] = payload.dark_mode
-    if payload.export_anonymized is not None:
-        stored["export_anonymized"] = payload.export_anonymized
-
-    return UserSettingsResponse(
-        user_id=current_user.id,
-        email=current_user.email,
-        role=current_user.role,
-        blind_mode_enabled=stored["blind_mode_enabled"],
-        dark_mode=stored["dark_mode"],
-        export_anonymized=stored["export_anonymized"],
-    )
+    """Save the preferences that were sent and keep the others."""
+    current_user.settings_json = {
+        **current_user.settings_json,
+        **payload.model_dump(exclude_none=True),
+    }
+    await db.commit()
+    return _settings_response(current_user)

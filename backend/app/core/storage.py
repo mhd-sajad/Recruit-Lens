@@ -52,7 +52,7 @@ class LocalStorageBackend(StorageBackend):
 
     def _resolve_path(self, file_path_key: str) -> Path:
         resolved = (self.base_dir / file_path_key).resolve()
-        if not str(resolved).startswith(str(self.base_dir.resolve())):
+        if not resolved.is_relative_to(self.base_dir.resolve()):
             raise ValueError(f"Path traversal detected: {file_path_key}")
         return resolved
 
@@ -160,7 +160,9 @@ class SupabaseStorageBackend(StorageBackend):
             resp = await client.request(
                 "DELETE", url, headers=headers, json={"prefixes": [file_path_key]}
             )
-            return resp.status_code == 200
+            if resp.status_code != 200:
+                raise RuntimeError(f"Supabase could not delete a file: status {resp.status_code}")
+            return True
 
 
 def get_storage_backend() -> StorageBackend:
