@@ -1,54 +1,25 @@
 """Education level and career chronology extraction module."""
 
 import re
+from datetime import date
 
+from app.core.degrees import degree_ranks
 from app.core.models import EducationEntry
 
-# Ordinal ranking for degrees: 4=Doctorate, 3=Master's, 2=Bachelor's, 1=Associate, 0=High School
-DEGREE_PATTERNS: list[tuple[str, int, str]] = [
-    # Doctorate (Rank 4)
-    (r"\b(?:ph\.?d|doctorate|doctor of philosophy|m\.?d\.?|ed\.?d\.?|d\.?sc\.?)\b", 4, "Doctorate"),
-    # Master's (Rank 3)
-    (
-        r"\b(?:master(?:'s)?(?:\s+of\s+science|\s+of\s+arts|\s+of\s+engineering|\s+of\s+business)?"
-        r"|m\.?s\.?|m\.?a\.?|m\.?sc\.?|m\.?tech\.?|mtech|mba|mca|m\.?com|m\.?eng|dipl\.?-ing\.?)\b",
-        3,
-        "Master's Degree",
-    ),
-    # Bachelor's (Rank 2)
-    (
-        r"\b(?:bachelor(?:'s)?(?:\s+of\s+science|\s+of\s+arts|\s+of\s+engineering|\s+of\s+technology)?"
-        r"|b\.?s\.?|b\.?a\.?|b\.?sc\.?|b\.?tech\.?|btech|b\.?e\.?|b\.?eng|bca|bba|b\.?com|llb|mbbs)\b",
-        2,
-        "Bachelor's Degree",
-    ),
-    # Associate (Rank 1)
-    (r"\b(?:associate(?:'s)?(?:\s+degree)?|a\.?s\.?|a\.?a\.?|aas)\b", 1, "Associate Degree"),
-    # High School / Secondary (Rank 0)
-    (
-        r"\b(?:high\s+school|ged|secondary\s+school|higher\s+secondary|matriculation|10\+2)\b",
-        0,
-        "High School",
-    ),
-]
+DEGREE_NAMES = {
+    4: "Doctorate",
+    3: "Master's Degree",
+    2: "Bachelor's Degree",
+    1: "Associate Degree",
+    0: "High School",
+}
 
 YEAR_REGEX = re.compile(r"\b(19[7-9]\d|20[0-2]\d)\b")
 
 
 def extract_highest_education_level(text: str) -> int:
     """Extract highest ordinal education rank found in text."""
-    if not text:
-        return 0
-
-    text_lower = text.lower()
-    highest_rank = 0
-
-    for pattern, rank, _ in DEGREE_PATTERNS:
-        if re.search(pattern, text_lower):
-            if rank > highest_rank:
-                highest_rank = rank
-
-    return highest_rank
+    return max(degree_ranks(text), default=0)
 
 
 def extract_education_entries(education_section_text: str) -> list[EducationEntry]:
@@ -63,7 +34,7 @@ def extract_education_entries(education_section_text: str) -> list[EducationEntr
 
     for line in lines:
         # Detect if line starts a new degree block
-        has_degree = any(re.search(pat, line.lower()) for pat, _, _ in DEGREE_PATTERNS)
+        has_degree = bool(degree_ranks(line))
         if has_degree and current_entry_lines:
             entry = _build_education_entry("\n".join(current_entry_lines))
             if entry:
@@ -82,16 +53,9 @@ def extract_education_entries(education_section_text: str) -> list[EducationEntr
 
 def _build_education_entry(block_text: str) -> EducationEntry | None:
     """Construct an EducationEntry from an extracted block of text."""
-    block_lower = block_text.lower()
-
-    detected_rank = 0
-    detected_degree_name = None
-
-    for pattern, rank, degree_name in DEGREE_PATTERNS:
-        if re.search(pattern, block_lower):
-            if rank >= detected_rank:
-                detected_rank = rank
-                detected_degree_name = degree_name
+    ranks = degree_ranks(block_text)
+    detected_rank = max(ranks, default=0)
+    detected_degree_name = DEGREE_NAMES[detected_rank] if ranks else None
 
     year_match = YEAR_REGEX.findall(block_text)
     graduation_year = int(year_match[-1]) if year_match else None
@@ -184,7 +148,8 @@ def detect_career_gap(experience_text: str, threshold_months: int = 6) -> int:
 
         end_val: int | None = None
         if re.search(r"current|present", end_str, re.IGNORECASE):
-            end_val = 2026 * 12 + 10
+            today = date.today()
+            end_val = today.year * 12 + today.month
         else:
             end_val = _parse_month_year(end_str, default_month=12)
 

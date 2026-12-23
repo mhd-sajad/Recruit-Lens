@@ -112,7 +112,19 @@ class SkillTaxonomy:
         """
         sorted_aliases = sorted(self._alias_map.keys(), key=len, reverse=True)
         short_keep = {"c#", "c++", "r", "go", "js", "ts", "py", "ui", "ux", "ai", "ml", "dl", "db"}
-        filtered_aliases = [a for a in sorted_aliases if len(a) > 2 or a in short_keep]
+        # O*NET has products named Puff, Fear or Tax. A single word that is not a well-known
+        # skill is only recognised when a recruiter types it, never picked out of a sentence.
+        known = {
+            a
+            for i in self._canonical_skills.values()
+            if i.get("hot_technology")
+            for a in i["aliases"]
+        } | {a for a, c in self._alias_map.items() if a != c.lower()}
+        filtered_aliases = [
+            a
+            for a in sorted_aliases
+            if a in short_keep or (len(a) > 2 and (not a.isalpha() or a in known))
+        ]
 
         # Separate special characters that need custom lookarounds
         special_aliases = [a for a in filtered_aliases if a in {"c++", "c#"}]

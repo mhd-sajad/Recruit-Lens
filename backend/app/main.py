@@ -8,14 +8,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request, Response, status
+from fastapi import FastAPI, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import text
+from starlette.exceptions import HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.types import Scope
 
 from app import __version__
 from app.api.v1 import api_v1_router
@@ -52,6 +54,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     setup_logging(log_level=settings.LOG_LEVEL, log_format=settings.LOG_FORMAT)
     await migrate_db()
     yield
+
+
+class FrontendFiles(StaticFiles):
+    """Opens the app for its own page addresses, so a refresh or a shared link works."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        try:
+            return await super().get_response(path, scope)
+        except HTTPException as e:
+            if e.status_code != 404 or path.startswith("api/") or Path(path).suffix:
+                raise
+            return await super().get_response("index.html", scope)
 
 
 def create_app() -> FastAPI:
@@ -186,7 +200,7 @@ def create_app() -> FastAPI:
     ]
     for dist_dir in possible_dist_paths:
         if dist_dir.is_dir() and (dist_dir / "index.html").exists():
-            app.mount("/", StaticFiles(directory=str(dist_dir), html=True), name="frontend")
+            app.mount("/", FrontendFiles(directory=str(dist_dir), html=True), name="frontend")
             break
 
     return app

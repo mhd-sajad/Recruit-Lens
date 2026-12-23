@@ -2,15 +2,18 @@
 
 import hashlib
 import logging
+from pathlib import Path
 
 from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import settings
 from app.core.embeddings import ONNXEmbedder
 from app.core.features import extract_candidate_features
 from app.core.jd_requirements import JobRequirements
-from app.core.pdf_parser import parse_resume_pdf
+from app.core.models import ResumeParseResult
+from app.core.pdf_parser import parse_resume
 from app.core.privacy import candidate_code, contact_details
 from app.core.resume_chunker import chunk_resume
 from app.core.scoring import WeightedBaselineScorer
@@ -64,6 +67,26 @@ def compute_evidence_hash(candidate_id: str, job_text: str, chunk_texts: list[st
     """Compute SHA-256 fingerprint over candidate evidence and job requirements."""
     content = f"{candidate_id}:{job_text}:" + ":".join(chunk_texts)
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+async def _warnings(db: AsyncSession, resume: Resume, parsed: ResumeParseResult) -> list[str]:
+    """Things the recruiter should know about this file. Never names anyone: blind review shows it."""
+    warnings: list[str] = []
+    if len(parsed.raw_text.strip()) < 100 * max(1, parsed.page_count):
+        warnings.append(
+            "Little or no text could be read. This is probably a scan: ask for a Word file or a "
+            "PDF with selectable text."
+        )
+    if parsed.pii.email:
+        others = await db.scalars(
+            select(Resume.parse_result_json).where(
+                Resume.job_id == resume.job_id, Resume.id != resume.id
+            )
+        )
+        emails = {((o or {}).get("pii") or {}).get("email") or "" for o in others}
+        if parsed.pii.email.lower() in {e.lower() for e in emails}:
+            warnings.append("Another resume in this job has the same email address.")
+    return warnings
 
 
 async def process_batch_ingestion(task_id: str) -> None:
@@ -160,20 +183,20 @@ async def process_batch_ingestion(task_id: str) -> None:
                 continue
 
         try:
-            # 1. Retrieve PDF bytes from storage abstraction
-            pdf_bytes = await storage.get_file(resume.storage_path)
+            # 1. Retrieve the file from storage
+            file_bytes = await storage.get_file(resume.storage_path)
 
-            # Write to a temporary file for pdf_parser
-            temp_pdf_path = settings.data_dir / "temp" / f"{resume.id}.pdf"
-            temp_pdf_path.parent.mkdir(parents=True, exist_ok=True)
-            temp_pdf_path.write_bytes(pdf_bytes)
+            suffix = Path(resume.storage_path).suffix.lower()
+            temp_path = settings.data_dir / "temp" / f"{resume.id}{suffix}"
+            temp_path.parent.mkdir(parents=True, exist_ok=True)
+            temp_path.write_bytes(file_bytes)
 
             try:
-                # 2. Parse PDF
-                pdf_result = parse_resume_pdf(temp_pdf_path)
+                # 2. Read the text
+                pdf_result = parse_resume(temp_path)
             finally:
-                if temp_pdf_path.exists():
-                    temp_pdf_path.unlink()
+                if temp_path.exists():
+                    temp_path.unlink()
 
             # 3. Resume Chunking
             chunks = chunk_resume(pdf_result)
@@ -344,6 +367,7 @@ async def process_batch_ingestion(task_id: str) -> None:
                     resume_db.parse_result_json = {
                         "pii": pdf_result.pii.model_dump(),
                         "title": next((e.title for e in pdf_result.experiences if e.title), None),
+                        "warnings": await _warnings(db, resume_db, pdf_result),
                     }
 
                 # Update task progress

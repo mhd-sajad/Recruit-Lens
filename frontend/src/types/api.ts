@@ -183,23 +183,26 @@ export interface InterviewFeedbackResponse {
 }
 
 /** Job requisition creation payload. */
+export interface RequirementsEdit {
+  must_have_skills: string[];
+  nice_to_have_skills: string[];
+  min_years_experience: number;
+  min_education_rank: number;
+}
+
 export interface JobCreateRequest {
   title: string;
   department?: string;
-  raw_text?: string;
-  description?: string;
-  location?: string;
-  min_years_experience?: number;
-  min_degree?: string;
-  required_skills?: string[];
-  nice_to_have_skills?: string[];
-  weights?: Record<string, unknown> | null;
+  raw_text: string;
+  weights?: Record<string, number> | null;
+  requirements?: RequirementsEdit | null;
 }
 
 export interface JobExtractRequirementsResponse {
   must_have_skills: string[];
   nice_to_have_skills: string[];
   min_years_experience: number | null;
+  min_education_rank: number;
   min_education_name: string | null;
   suggested_weights: Record<string, number>;
 }

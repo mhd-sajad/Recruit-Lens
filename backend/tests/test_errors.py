@@ -7,7 +7,7 @@ from httpx import AsyncClient
 @pytest.mark.asyncio
 async def test_not_found_returns_404(async_client: AsyncClient) -> None:
     """Verify non-existent routes return 404 with request ID."""
-    response = await async_client.get("/non-existent-route-xyz")
+    response = await async_client.get("/api/v1/non-existent-route-xyz")
     assert response.status_code == 404
     assert "X-Request-ID" in response.headers
 

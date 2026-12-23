@@ -2,6 +2,7 @@
 
 import logging
 import re
+from datetime import date
 
 import ftfy
 
@@ -457,7 +458,7 @@ def _calculate_years_from_date_ranges(text: str) -> float:
         start_year = int(start_years[0])
 
         if re.search(r"current|present", end_str, re.IGNORECASE):
-            end_year = 2026
+            end_year = date.today().year
         else:
             end_years = year_regex.findall(end_str)
             if not end_years:
@@ -840,7 +841,7 @@ def parse_ym(d_str: str | None, is_start: bool = True) -> tuple[int, int] | None
         return None
     d_clean = d_str.strip().lower()
     if re.search(r"\b(?:current|present|now|ongoing)\b", d_clean):
-        return (2026, 10)
+        return (date.today().year, date.today().month)
     m_yr = re.search(r"\b(19[7-9]\d|20[0-2]\d)\b", d_clean)
     if not m_yr:
         return None
@@ -957,7 +958,7 @@ def calculate_total_experience_years(
             p_s = parse_ym(entry.start_date, is_start=True)
             p_e: tuple[int, int] | None = None
             if entry.is_current:
-                p_e = (2026, 10)
+                p_e = (date.today().year, date.today().month)
             elif entry.end_date:
                 p_e = parse_ym(entry.end_date, is_start=False)
             elif p_s:
@@ -1024,7 +1025,7 @@ def calculate_total_experience_years(
         m_since = re.search(r"\bsince\s+(19[7-9]\d|20[0-2]\d)\b", raw_text, re.IGNORECASE)
         if m_since:
             yr = int(m_since.group(1))
-            val = 2026 - yr
+            val = date.today().year - yr
             if 1 <= val <= 50:
                 return round(float(val), 1), True
 
@@ -1185,7 +1186,11 @@ def extract_structured_experiences(experience_text: str) -> list[WorkExperienceE
             dur_months = None
             if d_known and v_start:
                 p_s = parse_ym(v_start, is_start=True)
-                p_e = (2026, 10) if is_cur else (parse_ym(v_end, is_start=False) if v_end else None)
+                p_e = (
+                    (date.today().year, date.today().month)
+                    if is_cur
+                    else (parse_ym(v_end, is_start=False) if v_end else None)
+                )
                 if p_s and p_e and p_e >= p_s:
                     dur_months = (p_e[0] - p_s[0]) * 12 + (p_e[1] - p_s[1]) + 1
 

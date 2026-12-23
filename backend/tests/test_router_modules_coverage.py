@@ -833,7 +833,7 @@ async def test_resume_upload_limits_and_magic_byte_check() -> None:
             files=[("files", ("fake_resume.pdf", fake_txt_file, "application/pdf"))],
         )
         assert res.status_code == 400
-        assert "magic bytes" in res.json()["detail"].lower()
+        assert "not a valid pdf document" in res.json()["detail"].lower()
 
         # 2. Valid PDF with %PDF magic bytes
         valid_pdf = io.BytesIO(b"%PDF-1.4\n%Valid header\nResume content")
@@ -1120,7 +1120,7 @@ async def test_resumes_signed_download_and_list_endpoints() -> None:
             files=[("files", ("big.pdf", oversized, "application/pdf"))],
         )
         assert res_over.status_code == 400
-        assert "exceeds maximum" in res_over.json()["detail"].lower()
+        assert "exceeds the maximum" in res_over.json()["detail"].lower()
 
 
 @pytest.mark.asyncio

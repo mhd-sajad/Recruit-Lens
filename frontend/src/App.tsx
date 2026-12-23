@@ -499,7 +499,7 @@ const MainAppContent: React.FC<MainAppContentProps> = ({ initialPath }) => {
               onNavigate={navigate}
               onJobCreated={(newJob) => {
                 setJobsList((prev) => [newJob, ...prev]);
-                showToast(`Requisition "${newJob.title}" created successfully!`, "success");
+                showToast(`Job "${newJob.title}" created`, "success");
               }}
             />
           )}
@@ -536,8 +536,8 @@ const MainAppContent: React.FC<MainAppContentProps> = ({ initialPath }) => {
             <AddCandidatesScreen
               job={currentActiveJob}
               onNavigate={navigate}
-              onUploadSuccess={() => {
-                showToast("Candidate resumes successfully indexed.", "success");
+              onUploadSuccess={(count) => {
+                showToast(`${count} resume(s) added. Screening has started.`, "success");
               }}
             />
           )}

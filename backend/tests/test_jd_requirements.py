@@ -1,11 +1,12 @@
 """Unit tests for Job Description Requirements Extractor."""
 
+import pytest
+
 from app.core.jd_requirements import (
     JobRequirements,
     extract_education_requirement,
     extract_job_requirements,
     extract_years_of_experience,
-    refine_requirements_with_llm,
     segment_jd_sections,
 )
 
@@ -48,8 +49,8 @@ def test_extract_education_requirement() -> None:
     assert rank == 2
     assert name == "Bachelor"
 
-    rank2, name2 = extract_education_requirement("Master's or Ph.D. preferred.")
-    assert rank2 in (3, 4)
+    # A preference is not a requirement.
+    assert extract_education_requirement("Master's or Ph.D. preferred.") == (0, None)
 
 
 def test_extract_job_requirements_end_to_end() -> None:
@@ -83,6 +84,49 @@ def test_extract_job_requirements_end_to_end() -> None:
     assert "Kubernetes" in reqs.nice_to_have_skills
     assert "GraphQL" in reqs.nice_to_have_skills
 
-    # Hook check
-    refined = refine_requirements_with_llm(reqs)
-    assert refined.job_id == reqs.job_id
+
+@pytest.mark.parametrize(
+    ("text", "years", "rank"),
+    [
+        ("You will be part of a team as an engineer. Ms. Rao leads it.", 0, 0),
+        ("We are a company with 25 years of history.", 0, 0),
+        ("Our company has 12 years of experience in retail.", 0, 0),
+        ("Applicants must be 18 years old.", 0, 0),
+        ("Scrum Master certification and master data skills.", 0, 0),
+        ("MS Office and MS Excel required. Based in Boston, MA", 0, 0),
+        ("No degree required.", 0, 0),
+        ("Bachelor's or Master's degree in Computer Science", 0, 2),
+        ("Bachelor's degree required, Master's preferred", 0, 2),
+        ("B.E./B.Tech in any stream", 0, 2),
+        ("BS/MS in Computer Science", 0, 2),
+        ("BE or MCA with 3-5 years experience", 3, 2),
+        ("Minimum of five years of experience", 5, 0),
+        ("Three (3) years experience in sales", 3, 0),
+        ("5+ years of software experience and 3 years of Python experience", 5, 0),
+        ("8 years of experience is a plus", 0, 0),
+        ("PhD in Statistics is required", 0, 4),
+    ],
+)
+def test_only_real_requirements_are_read(text: str, years: float, rank: int) -> None:
+    reqs = extract_job_requirements(text)
+    assert (reqs.min_years_experience, reqs.min_education_rank) == (years, rank)
+
+
+def test_skills_come_from_the_right_place() -> None:
+    reqs = extract_job_requirements(
+        """About us:
+        Our customers run SAP and Salesforce.
+
+        Requirements:
+        - Python and PostgreSQL
+        - AWS, Azure or GCP
+        - Terraform is a plus
+        - Java is not required
+
+        Benefits:
+        - Docker themed socks
+        """
+    )
+    assert reqs.must_have_skills[:2] == ["Python", "PostgreSQL"]
+    assert len(reqs.must_have_skills) == 3 and reqs.must_have_skills[2].count(" or ") == 2
+    assert reqs.nice_to_have_skills == ["Terraform"]

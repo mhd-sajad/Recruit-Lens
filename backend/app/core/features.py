@@ -156,8 +156,8 @@ def extract_candidate_features(
         candidate_skills = extract_skills_from_parsed_resume(parsed_resume, taxonomy=taxonomy)
 
     # 1. Must-Have & Nice-to-Have Skill Matching (Keyword Stuffing Guard Enforced)
-    req_must = set(job_reqs.must_have_skills)
-    req_nice = set(job_reqs.nice_to_have_skills)
+    req_must = list(dict.fromkeys(job_reqs.must_have_skills))
+    req_nice = list(dict.fromkeys(job_reqs.nice_to_have_skills))
 
     matched_must: list[str] = []
     missing_must: list[str] = []
@@ -174,23 +174,23 @@ def extract_candidate_features(
         canon = taxonomy.canonicalize(s_name)
         return canon.lower() if canon else s_name.lower()
 
-    for skill in req_must:
-        s_key = resolve_key(skill)
-        if s_key in cand_explicit or skill.lower() in cand_explicit:
-            matched_must.append(skill)
-        elif s_key in cand_inferred or skill.lower() in cand_inferred:
-            matched_must.append(skill)
-            inferred_used.append(skill)
-        else:
-            missing_must.append(skill)
+    def how_met(requirement: str) -> str | None:
+        """ "AWS or Azure" is met by either one; a skill shown directly beats an implied one."""
+        options = [o.strip() for o in requirement.split(" or ")]
+        keys = {k for o in options for k in (resolve_key(o), o.lower())}
+        if keys & cand_explicit.keys():
+            return "explicit"
+        return "inferred" if keys & cand_inferred.keys() else None
 
-    for skill in req_nice:
-        s_key = resolve_key(skill)
-        if s_key in cand_explicit or skill.lower() in cand_explicit:
-            matched_nice.append(skill)
-        elif s_key in cand_inferred or skill.lower() in cand_inferred:
-            matched_nice.append(skill)
-            inferred_used.append(skill)
+    for requirements, matched in ((req_must, matched_must), (req_nice, matched_nice)):
+        for skill in requirements:
+            how = how_met(skill)
+            if how:
+                matched.append(skill)
+            elif requirements is req_must:
+                missing_must.append(skill)
+            if how == "inferred":
+                inferred_used.append(skill)
 
     # Compute coverage features (supporting custom skill weights if provided)
     skill_weights = {k.lower(): float(v) for k, v in (job_reqs.skill_weights or {}).items()}

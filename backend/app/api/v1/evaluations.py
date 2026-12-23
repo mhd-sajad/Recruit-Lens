@@ -189,6 +189,7 @@ async def list_evaluations_for_job(
                 missing_must_haves=missing,
                 override_reason=override_reason,
                 rejection_reason=rejection_reason,
+                warnings=(ev.resume.parse_result_json or {}).get("warnings", []),
             )
         )
 

@@ -9,6 +9,7 @@ import ftfy
 import pdfplumber
 from pypdf import PdfReader
 
+from app.core.docx_text import extract_docx_text
 from app.core.education_extractor import extract_education_entries
 from app.core.experience_extractor import COMMON_TITLE_MARKERS, extract_structured_experiences
 from app.core.models import ContactPII, ResumeParseResult
@@ -103,21 +104,27 @@ PHONE_REGEX = re.compile(
 LINK_REGEX = re.compile(r"https?://(?:www\.)?[a-zA-Z0-9./\-_]+")
 
 
-def parse_resume_pdf(pdf_path: str | Path, resume_id: str | None = None) -> ResumeParseResult:
-    """Parse a resume PDF into structured sections, PII, and clean scoring text."""
-    path = Path(pdf_path)
+def parse_resume(resume_path: str | Path, resume_id: str | None = None) -> ResumeParseResult:
+    """Parse a PDF or Word resume into structured sections, PII, and clean scoring text."""
+    path = Path(resume_path)
     if not path.is_file():
-        raise FileNotFoundError(f"PDF file does not exist at '{pdf_path}'")
+        raise FileNotFoundError(f"Resume file does not exist at '{resume_path}'")
 
     rid = resume_id or path.stem
 
-    # 1. Primary extraction with pdfplumber (with multi-column reordering)
-    extracted_text, page_count, layout_type = _extract_with_pdfplumber(path)
+    layout_type: Literal["single_column", "multi_column", "unknown"] = "unknown"
+    if path.suffix.lower() == ".docx":
+        extracted_text = extract_docx_text(path)
+        # Word files do not store a page count; a full page of text is about 3,000 characters.
+        page_count = max(1, round(len(extracted_text) / 3000))
+    else:
+        # 1. Primary extraction with pdfplumber (with multi-column reordering)
+        extracted_text, page_count, layout_type = _extract_with_pdfplumber(path)
 
-    # 2. Fallback to pypdf if pdfplumber yields empty or malformed text
-    if not extracted_text.strip():
-        extracted_text, page_count = _extract_with_pypdf(path)
-        layout_type = "unknown"
+        # 2. Fallback to pypdf if pdfplumber yields empty or malformed text
+        if not extracted_text.strip():
+            extracted_text, page_count = _extract_with_pypdf(path)
+            layout_type = "unknown"
 
     cleaned_text = ftfy.fix_text(extracted_text.strip())
     cleaned_text = cleaned_text.replace("\u200b", "").replace("ï¼", " - ")

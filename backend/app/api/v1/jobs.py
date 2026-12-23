@@ -1,6 +1,6 @@
 """Job requisition CRUD endpoints with automatic requirements extraction."""
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
@@ -12,15 +12,31 @@ from app.api.v1.schemas import (
     JobExtractRequirementsResponse,
     JobResponse,
     JobUpdateRequest,
+    RequirementsEdit,
 )
 from app.auth.dependencies import Editor, get_current_user
-from app.core.jd_requirements import extract_job_requirements
+from app.core.jd_requirements import (
+    EDUCATION_NAMES,
+    JobRequirements,
+    extract_job_requirements,
+)
 from app.core.privacy import erase_resumes
-from app.core.taxonomy import SkillTaxonomy
 from app.db.models import AuditLog, Evaluation, Job, Resume, User
 from app.db.session import get_db
 
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
+
+
+def _requirements(job: Job, edit: RequirementsEdit | None) -> dict[str, Any]:
+    """The recruiter's own list when there is one, otherwise what the reader finds in the text."""
+    if edit is None:
+        return extract_job_requirements(job.raw_text, title=job.title).model_dump()
+    return JobRequirements(
+        title=job.title,
+        min_education_name=EDUCATION_NAMES.get(edit.min_education_rank),
+        edited_by_recruiter=True,
+        **edit.model_dump(),
+    ).model_dump()
 
 
 @router.post("/extract-requirements", response_model=JobExtractRequirementsResponse)
@@ -29,8 +45,7 @@ async def extract_requirements_endpoint(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> JobExtractRequirementsResponse:
     """Extract structured skills, experience, and education requirements from raw JD text in real time."""
-    taxonomy = SkillTaxonomy.get_instance()
-    extracted_reqs = extract_job_requirements(payload.raw_text, taxonomy=taxonomy)
+    extracted_reqs = extract_job_requirements(payload.raw_text)
     must = extracted_reqs.must_have_skills
     nice = extracted_reqs.nice_to_have_skills
 
@@ -48,6 +63,7 @@ async def extract_requirements_endpoint(
         must_have_skills=must,
         nice_to_have_skills=nice,
         min_years_experience=extracted_reqs.min_years_experience,
+        min_education_rank=extracted_reqs.min_education_rank,
         min_education_name=extracted_reqs.min_education_name,
         suggested_weights=suggested,
     )
@@ -63,9 +79,6 @@ async def create_job(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> JobResponse:
     """Create job requisition, extract structured requirements, and initialize scoring weights."""
-    taxonomy = SkillTaxonomy.get_instance()
-    extracted_reqs = extract_job_requirements(payload.raw_text, taxonomy=taxonomy)
-
     default_weights = {
         "skills": 0.40,
         "experience": 0.30,
@@ -79,10 +92,10 @@ async def create_job(
         title=payload.title,
         department=payload.department,
         raw_text=payload.raw_text,
-        requirements_json=extracted_reqs.model_dump(),
         weights_json=weights,
         status="active",
     )
+    job.requirements_json = _requirements(job, payload.requirements)
     db.add(job)
     await db.flush()
 
@@ -206,9 +219,13 @@ async def update_job(
         job.department = payload.department
     if payload.raw_text is not None:
         job.raw_text = payload.raw_text
-        taxonomy = SkillTaxonomy.get_instance()
-        extracted = extract_job_requirements(job.raw_text, taxonomy=taxonomy)
-        job.requirements_json = extracted.model_dump()
+    # New text never replaces a list the recruiter has corrected.
+    if payload.requirements is not None or (
+        payload.raw_text is not None and not job.requirements_json.get("edited_by_recruiter")
+    ):
+        job.requirements_json = _requirements(job, payload.requirements)
+    elif payload.title is not None:
+        job.requirements_json = {**job.requirements_json, "title": job.title}
     if payload.weights is not None:
         job.weights_json = payload.weights
     if payload.status is not None:

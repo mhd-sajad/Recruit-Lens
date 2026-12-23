@@ -3,7 +3,9 @@
 import hashlib
 import hmac
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import (
     APIRouter,
@@ -30,6 +32,15 @@ from app.worker.tasks import process_batch_ingestion
 
 router = APIRouter(prefix="/resumes", tags=["Resumes"])
 
+# Extension: media type, and the bytes every such file starts with.
+FILE_TYPES = {
+    ".pdf": ("application/pdf", b"%PDF"),
+    ".docx": (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        b"PK\x03\x04",
+    ),
+}
+
 
 @router.post("/upload/{job_id}", status_code=status.HTTP_202_ACCEPTED)
 async def upload_resumes(
@@ -39,7 +50,7 @@ async def upload_resumes(
     db: Annotated[AsyncSession, Depends(get_db)],
     files: list[UploadFile] = File(...),
 ) -> dict[str, Any]:
-    """Upload batch of PDF resumes, save securely to storage abstraction, and enqueue background parsing/scoring."""
+    """Save PDF and Word resumes and queue them for screening. Files that cannot be used are listed."""
     # 1. Verify Job exists and belongs to current user (cross-user returns 404)
     job_res = await db.execute(select(Job).where(Job.id == job_id, Job.user_id == current_user.id))
     job = job_res.scalar_one_or_none()
@@ -57,35 +68,44 @@ async def upload_resumes(
 
     storage = get_storage_backend()
     resumes_created: list[Resume] = []
+    skipped: list[dict[str, str]] = []
+    known = set(await db.scalars(select(Resume.file_hash).where(Resume.job_id == job.id)))
     max_bytes = settings.MAX_UPLOAD_FILE_SIZE_MB * 1024 * 1024
 
     for upload_file in files:
-        if not upload_file.filename or not upload_file.filename.lower().endswith(".pdf"):
+        name = upload_file.filename or "unnamed file"
+        extension = Path(name).suffix.lower()
+        if extension not in FILE_TYPES:
+            skipped.append({"filename": name, "reason": "Only PDF and Word (.docx) files work"})
             continue
 
-        content = await upload_file.read()
+        content = await upload_file.read(max_bytes + 1)
         if len(content) > max_bytes:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"File '{upload_file.filename}' exceeds maximum {settings.MAX_UPLOAD_FILE_SIZE_MB}MB size",
-            )
+            limit = settings.MAX_UPLOAD_FILE_SIZE_MB
+            skipped.append({"filename": name, "reason": f"Exceeds the maximum size of {limit} MB"})
+            continue
 
-        if not content.startswith(b"%PDF"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"File '{upload_file.filename}' is not a valid PDF document (invalid magic bytes)",
-            )
+        media_type, first_bytes = FILE_TYPES[extension]
+        if not content.startswith(first_bytes):
+            kind = "PDF" if extension == ".pdf" else "Word"
+            skipped.append({"filename": name, "reason": f"Not a valid {kind} document"})
+            continue
 
         file_hash = hashlib.sha256(content).hexdigest()
-        file_key = f"{job_id}/{file_hash[:16]}_{upload_file.filename}"
+        if file_hash in known:
+            skipped.append({"filename": name, "reason": "This file is already in this job"})
+            continue
+        known.add(file_hash)
+        # The name in storage holds no personal details.
+        file_key = f"{job_id}/{file_hash}{extension}"
 
         # Save to storage abstraction
-        saved_key = await storage.save_file(file_key, content, content_type="application/pdf")
+        saved_key = await storage.save_file(file_key, content, content_type=media_type)
 
         resume = Resume(
             user_id=current_user.id,
             job_id=job.id,
-            filename=upload_file.filename,
+            filename=name[:255],
             storage_path=saved_key,
             storage_backend=settings.STORAGE_BACKEND,
             file_hash=file_hash,
@@ -97,7 +117,8 @@ async def upload_resumes(
     if not resumes_created:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No valid PDF documents provided in upload batch",
+            detail="No resumes were added. "
+            + " ".join(f"{s['filename']}: {s['reason']}." for s in skipped),
         )
 
     # Create background task tracker
@@ -131,6 +152,7 @@ async def upload_resumes(
         "task_id": task.id,
         "job_id": job.id,
         "resume_count": len(resumes_created),
+        "skipped": skipped,
     }
 
 
@@ -178,6 +200,7 @@ async def list_resumes_for_job(
                 status=r.status,
                 storage_backend=r.storage_backend,
                 signed_url=signed_url,
+                warnings=(r.parse_result_json or {}).get("warnings", []),
                 created_at=r.created_at,
             )
         )
@@ -212,6 +235,7 @@ async def delete_resume(
 @router.get("/download/{file_path:path}")
 async def download_resume_file(
     file_path: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
     exp: int = Query(..., description="Signature expiration unix epoch"),
     sig: str = Query(..., description="HMAC-SHA256 signature"),
 ) -> Response:
@@ -241,8 +265,12 @@ async def download_resume_file(
             status_code=status.HTTP_404_NOT_FOUND, detail="File not found in storage"
         ) from None
 
+    extension = Path(file_path).suffix.lower()
+    media_type, _ = FILE_TYPES.get(extension, ("application/octet-stream", b""))
+    name = await db.scalar(select(Resume.filename).where(Resume.storage_path == file_path).limit(1))
+    how = "inline" if extension == ".pdf" else "attachment"
     return Response(
         content=content,
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="{file_path.split("/")[-1]}"'},
+        media_type=media_type,
+        headers={"Content-Disposition": f"{how}; filename*=UTF-8''{quote(name or 'resume')}"},
     )

@@ -31,6 +31,18 @@ import type {
 
 const BASE_URL = import.meta.env.VITE_API_URL || "";
 
+export interface SkippedFile {
+  filename: string;
+  reason: string;
+}
+
+export interface UploadResult {
+  task_id: string;
+  job_id: string;
+  resume_count: number;
+  skipped: SkippedFile[];
+}
+
 export class ApiError extends Error {
   status: number;
   data: unknown;
@@ -155,7 +167,7 @@ export const api = {
   },
 
   // Resumes & Ingestion
-  uploadResumes: async (jobId: string, files: File[]): Promise<BackgroundTaskResponse> => {
+  uploadResumes: async (jobId: string, files: File[]): Promise<UploadResult> => {
     const formData = new FormData();
     files.forEach((f) => formData.append("files", f));
 
@@ -171,7 +183,7 @@ export const api = {
       const err = await response.json().catch(() => ({ detail: "Upload failed" }));
       throw new ApiError(response.status, err.detail || "Upload failed", err);
     }
-    return (await response.json()) as BackgroundTaskResponse;
+    return (await response.json()) as UploadResult;
   },
 
   listResumesForJob: async (jobId: string): Promise<ResumeResponse[]> => {

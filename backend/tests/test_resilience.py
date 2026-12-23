@@ -17,7 +17,7 @@ from httpx import AsyncClient
 from reportlab.pdfgen import canvas
 
 from app.auth.security import create_access_token, hash_password
-from app.core.pdf_parser import parse_resume_pdf
+from app.core.pdf_parser import parse_resume
 from app.db.models import (
     Evaluation,
     EvidenceChunkModel,
@@ -59,7 +59,7 @@ async def test_resilience_corrupt_pdf_rejected(async_client: AsyncClient) -> Non
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 400
-    assert "not a valid PDF document" in resp.json()["detail"]
+    assert "Not a valid PDF document" in resp.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -75,7 +75,7 @@ async def test_resilience_100_page_pdf_handling(tmp_path: Path) -> None:
         c.showPage()
     c.save()
 
-    result = parse_resume_pdf(pdf_path, resume_id="large_100")
+    result = parse_resume(pdf_path, resume_id="large_100")
     assert result is not None
     assert len(result.raw_text) > 0
     assert "Staff Software Engineer" in result.raw_text

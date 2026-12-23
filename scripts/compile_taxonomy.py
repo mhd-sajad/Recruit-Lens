@@ -21,7 +21,7 @@ CURATED_ALIASES: dict[str, str] = {
     "ml": "Machine Learning",
     "dl": "Deep Learning",
     "nlp": "Natural Language Processing",
-    "cv": "Computer Vision",
+    "computer vision": "Computer Vision",
     "aws": "Amazon Web Services",
     "gcp": "Google Cloud Platform",
     "azure": "Microsoft Azure",
@@ -90,6 +90,95 @@ CURATED_ALIASES: dict[str, str] = {
     "linux": "Linux",
     "bash": "Bash",
     "shell": "Shell Scripting",
+}
+
+# Names people actually write, where O*NET has only the formal name or nothing at all.
+# "Canonical name": every other way it is written.
+COMMON_SKILLS: dict[str, list[str]] = {
+    "Java": ["oracle java", "core java", "java se", "java ee", "j2ee"],
+    "HTML": ["html5", "hypertext markup language html"],
+    "CSS": ["css3", "cascading style sheets css"],
+    "Sass": ["scss"],
+    "Tailwind CSS": ["tailwind", "tailwindcss"],
+    "Rust": ["rust lang"],
+    "Terraform": ["ibm terraform", "hashicorp terraform"],
+    "Microservices": ["microservice", "microservice architecture", "microservices architecture"],
+    "Express.js": ["expressjs", "express js"],
+    "NestJS": ["nest.js"],
+    "Next.js": ["next js"],
+    "Snowflake": ["snowflake data warehouse"],
+    "dbt": ["data build tool"],
+    "Databricks": [],
+    "Apache Airflow": ["airflow"],
+    "DevOps": ["dev ops"],
+    "Site Reliability Engineering": ["sre"],
+    "NGINX": [],
+    "Grafana": [],
+    "Cypress": ["cypress.io"],
+    "Playwright": [],
+    "pytest": [],
+    "JUnit": [],
+    "Flutter": [],
+    "Android Development": ["android", "google android", "android sdk", "android studio"],
+    "iOS Development": ["ios", "apple ios", "ios sdk"],
+    "Unity": ["unity3d", "unity 3d"],
+    "Blockchain": [],
+    "Cybersecurity": ["cyber security", "information security", "infosec"],
+    "Computer Networking": ["tcp/ip", "network administration", "networking protocols"],
+    "Cisco Networking": ["ccna", "ccnp"],
+    "Large Language Models": ["llm", "llms", "generative ai", "genai", "gen ai"],
+    "Retrieval-Augmented Generation": ["retrieval augmented generation"],
+    "MLOps": ["ml ops"],
+    "Microsoft Excel": ["excel", "ms excel", "advanced excel"],
+    "Microsoft Word": ["ms word"],
+    "Microsoft PowerPoint": ["powerpoint", "ms powerpoint"],
+    "Microsoft Outlook": ["ms outlook"],
+    "Microsoft Office": ["ms office", "office 365", "microsoft 365", "ms-office"],
+    "Microsoft Access": ["ms access"],
+    "Microsoft Project": ["ms project"],
+    "Microsoft SharePoint": ["sharepoint"],
+    "Microsoft Visio": ["visio"],
+    "Google Workspace": ["g suite"],
+    "Jira": ["atlassian jira"],
+    "Confluence": ["atlassian confluence"],
+    "Trello": [],
+    "Adobe Photoshop": ["photoshop"],
+    "Adobe Illustrator": ["illustrator"],
+    "Adobe InDesign": ["indesign"],
+    "Adobe Premiere Pro": ["premiere pro"],
+    "Adobe After Effects": ["after effects"],
+    "Canva": [],
+    "AutoCAD": ["autodesk autocad", "auto cad"],
+    "Revit": ["autodesk revit"],
+    "SolidWorks": ["dassault systemes solidworks", "solid works"],
+    "MATLAB": ["the mathworks matlab"],
+    "QuickBooks": ["intuit quickbooks", "quickbooks online"],
+    "Tally": ["tally erp", "tally erp 9", "tally prime", "tallyprime"],
+    "Zoho": ["zoho books", "zoho crm"],
+    "GST": ["goods and services tax", "gst filing", "gst returns"],
+    "TDS": ["tds returns"],
+    "Taxation": ["tax filing", "income tax", "tax preparation", "tax returns"],
+    "Accounts Payable": [],
+    "Accounts Receivable": [],
+    "Financial Reporting": ["financial statements", "mis reporting"],
+    "Forecasting": ["financial forecasting"],
+    "Inventory Management": ["stock management", "inventory control"],
+    "Search Engine Marketing": ["ppc", "sem"],
+    "Social Media Marketing": ["social media management"],
+    "Content Writing": [],
+    "Customer Service": ["customer support", "customer care", "customer success"],
+    "Business Development": [],
+    "Lead Generation": [],
+    "Negotiation": ["negotiation skills"],
+    "Communication": ["communication skills", "verbal and written communication"],
+    "Leadership": ["team leadership", "people management", "team management"],
+    "Teamwork": ["team player"],
+    "Problem Solving": ["problem-solving"],
+    "Time Management": [],
+    "Public Speaking": ["presentation skills"],
+    "Event Planning": [],
+    "Nursing": ["registered nurse"],
+    "Teaching": ["classroom teaching"],
 }
 
 # Skill inference relationships: Key skill implies target skills with confidence (0.0 to 1.0)
@@ -546,6 +635,18 @@ def compile_taxonomy() -> dict[str, Any]:
                 if a not in skills_by_canonical[norm_cname]["aliases"]:
                     skills_by_canonical[norm_cname]["aliases"].append(a)
 
+    # Common names win over the formal O*NET entry, which is folded into them.
+    common_aliases = {a: name for name, others in COMMON_SKILLS.items() for a in others}
+    for name, others in COMMON_SKILLS.items():
+        for other in others:
+            if other != name.lower():
+                skills_by_canonical.pop(other, None)
+        entry = skills_by_canonical.setdefault(
+            name.lower(), {"family": "Common Skills", "aliases": [name.lower()]}
+        )
+        entry.update(canonical_name=name, hot_technology=True, in_demand=True)
+        entry["aliases"] = list(dict.fromkeys([*entry["aliases"], *others]))
+
     # Retain ALL canonical skills (full O*NET 8,746 + domain non-tech + curated)
     selected_skills = list(skills_by_canonical.values())
 
@@ -556,8 +657,7 @@ def compile_taxonomy() -> dict[str, Any]:
         alias_to_canonical[canon.lower()] = canon
         for a in item.get("aliases", []):
             alias_to_canonical[a.lower()] = canon
-    for alias, canonical in CURATED_ALIASES.items():
-        alias_to_canonical[alias.lower()] = canonical
+    alias_to_canonical |= {a.lower(): c for a, c in CURATED_ALIASES.items()} | common_aliases
 
     # Build taxonomy payload
     taxonomy_payload = {
@@ -575,6 +675,7 @@ def compile_taxonomy() -> dict[str, Any]:
 
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(taxonomy_payload, f, separators=(",", ":"))
+        f.write("\n")
 
     print(f"Taxonomy compiled to {out_path}:")
     print(f"  Canonical Skills: {len(selected_skills)}")

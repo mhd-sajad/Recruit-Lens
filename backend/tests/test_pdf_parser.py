@@ -8,7 +8,7 @@ from app.core.pdf_parser import (
     calculate_parse_confidence,
     evaluate_resume_gate,
     extract_and_isolate_pii,
-    parse_resume_pdf,
+    parse_resume,
     segment_sections,
 )
 
@@ -135,14 +135,14 @@ def test_segment_sections() -> None:
     assert "Ohio State" in sections["education"]
 
 
-def test_parse_resume_pdf_real_file() -> None:
-    """Verify parse_resume_pdf executes end-to-end on real sampled resume."""
+def test_parse_resume_real_file() -> None:
+    """Verify parse_resume executes end-to-end on real sampled resume."""
     data_dir = Path(__file__).resolve().parent.parent.parent / "data" / "resumes_sample_300"
     pdfs = list(data_dir.rglob("*.pdf"))
     if not pdfs:
         pytest.skip("Sampled resumes not present in data/resumes_sample_300")
 
-    result = parse_resume_pdf(pdfs[0])
+    result = parse_resume(pdfs[0])
     assert result.is_resume is True
     assert result.page_count >= 1
     assert result.parse_confidence > 0.5

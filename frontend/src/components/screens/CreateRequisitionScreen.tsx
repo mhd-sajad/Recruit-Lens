@@ -1,19 +1,16 @@
-import React, { useState, useRef } from "react";
+import React, { useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
-  Upload,
-  FileText,
-  CheckCircle2,
   AlertTriangle,
   Plus,
   Trash2,
-  Sparkles,
   Loader2,
   RefreshCw,
 } from "lucide-react";
-import { api } from "../../lib/api";
+import { api, ApiError } from "../../lib/api";
 import { useAuth } from "../../context/AuthContext";
+import { ResumePicker, describeSkipped } from "../common/ResumePicker";
 import { jobResponseToJobItem } from "../../lib/transformers";
 import type { JobItem } from "../../lib/mockData";
 
@@ -22,27 +19,6 @@ interface CreateRequisitionScreenProps {
   onNavigate: (path: string) => void;
   onJobCreated: (job: JobItem) => void;
 }
-
-interface UploadedFileItem {
-  id: string;
-  name: string;
-  size: string;
-  status: "Indexed" | "Processing" | "Abstain";
-  error?: string;
-}
-
-const SAMPLE_DEMO_JD = `We are seeking a Staff Backend Engineer with 6+ years of verified distributed systems experience to lead our real-time streaming infrastructure.
-
-Must-Have Requirements:
-- Deep expertise in Go (Golang) and Apache Kafka high-throughput streaming.
-- Production operations experience with Kubernetes (AWS EKS) and container orchestration.
-- Proven track record implementing distributed consensus protocols (Raft, Paxos).
-- Cassandra or wide-column NoSQL data modeling for petabyte-scale storage.
-- Python data pipeline integration and microservices API architecture.
-
-Nice-to-Have Requirements:
-- Experience with OpenTelemetry and mutual TLS (mTLS).
-- Prior contributions to open-source distributed database ecosystems.`;
 
 export const CreateRequisitionScreen: React.FC<CreateRequisitionScreenProps> = ({
   initialStep = 1,
@@ -57,8 +33,8 @@ export const CreateRequisitionScreen: React.FC<CreateRequisitionScreenProps> = (
   // Step 1: Role Details (starts clean - no hardcoded demo values)
   const [title, setTitle] = useState("");
   const [department, setDepartment] = useState("");
-  const [location, setLocation] = useState("");
   const [minExpYears, setMinExpYears] = useState(0);
+  const [minEducation, setMinEducation] = useState(0);
   const [jdText, setJdText] = useState("");
   const [isExtracting, setIsExtracting] = useState(false);
 
@@ -70,11 +46,9 @@ export const CreateRequisitionScreen: React.FC<CreateRequisitionScreenProps> = (
   const [newNiceToHave, setNewNiceToHave] = useState("");
 
   // Step 3: Files (Clean initial state - zero hardcoded mock files)
-  const [files, setFiles] = useState<UploadedFileItem[]>([]);
-  const [rawFiles, setRawFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState<File[]>([]);
+  const [createdJobId, setCreatedJobId] = useState<string | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [isDragging, setIsDragging] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -122,26 +96,6 @@ export const CreateRequisitionScreen: React.FC<CreateRequisitionScreenProps> = (
     setNiceToHaves(niceToHaves.filter((_, i) => i !== index));
   };
 
-  const handleLoadSample = () => {
-    setTitle("Staff Backend Engineer – Distributed Systems");
-    setDepartment("Core Infrastructure");
-    setLocation("Remote (US / EMEA)");
-    setMinExpYears(6);
-    setJdText(SAMPLE_DEMO_JD);
-    setMustHaves([
-      { name: "Distributed consensus & Raft", weight: 30 },
-      { name: "Go & Kafka streaming", weight: 25 },
-      { name: "Kubernetes & AWS EKS", weight: 20 },
-      { name: "Cassandra NoSQL Storage", weight: 15 },
-      { name: "Python API Pipelines", weight: 10 },
-    ]);
-    setNiceToHaves([
-      "OpenTelemetry & Observability",
-      "Mutual TLS & Service Mesh",
-      "gRPC Interceptors",
-    ]);
-  };
-
   const handleProceedToStep2 = async () => {
     if (!title.trim() || !jdText.trim()) return;
     setIsExtracting(true);
@@ -149,100 +103,21 @@ export const CreateRequisitionScreen: React.FC<CreateRequisitionScreenProps> = (
 
     try {
       const extracted = await api.extractRequirements(jdText);
-      let parsedMust = extracted.must_have_skills || [];
-      const parsedNice = extracted.nice_to_have_skills || [];
-
-      // If taxonomy didn't find technology keywords in custom text,
-      // extract bullet points or structured items from user text as fallback
-      if (parsedMust.length === 0) {
-        const lines = jdText
-          .split("\n")
-          .map((l) => l.trim())
-          .filter((l) => /^[-*•\d.]\s+/.test(l))
-          .map((l) => l.replace(/^[-*•\d.]\s+/, "").trim())
-          .filter((l) => l.length > 2 && l.length < 80);
-        if (lines.length > 0) {
-          parsedMust = lines.slice(0, 5);
-        }
-      }
-
-      if (parsedMust.length > 0) {
-        const count = parsedMust.length;
-        let runningSum = 0;
-        const newMustHaves = parsedMust.map((skill, idx) => {
-          let w = extracted.suggested_weights?.[skill];
-          if (w === undefined) {
-            w = Math.floor(100 / count);
-            if (idx === count - 1) {
-              w = 100 - runningSum;
-            }
-          }
-          runningSum += w;
-          return { name: skill, weight: w };
-        });
-        setMustHaves(newMustHaves);
-      } else {
-        setMustHaves([]);
-      }
-
-      setNiceToHaves(parsedNice);
-
-      if (typeof extracted.min_years_experience === "number" && extracted.min_years_experience > 0) {
-        setMinExpYears(extracted.min_years_experience);
-      }
-
+      setMustHaves(
+        extracted.must_have_skills.map((name) => ({
+          name,
+          weight: extracted.suggested_weights[name] ?? 0,
+        }))
+      );
+      setNiceToHaves(extracted.nice_to_have_skills);
+      setMinExpYears(extracted.min_years_experience ?? 0);
+      setMinEducation(extracted.min_education_rank);
       setStep(2);
     } catch (err: unknown) {
-      console.warn("Requirement extraction failed or backend offline, checking local lines:", err);
-      const lines = jdText
-        .split("\n")
-        .map((l) => l.trim())
-        .filter((l) => /^[-*•\d.]\s+/.test(l))
-        .map((l) => l.replace(/^[-*•\d.]\s+/, "").trim())
-        .filter((l) => l.length > 2 && l.length < 80);
-
-      if (lines.length > 0) {
-        const count = Math.min(lines.length, 5);
-        const per = Math.floor(100 / count);
-        setMustHaves(
-          lines.slice(0, count).map((b, i) => ({
-            name: b,
-            weight: i === count - 1 ? 100 - per * (count - 1) : per,
-          }))
-        );
-      } else {
-        setMustHaves([]);
-      }
-      setStep(2);
+      setSubmitError(err instanceof ApiError ? err.message : "Could not reach the server.");
     } finally {
       setIsExtracting(false);
     }
-  };
-
-  const handleFileUpload = (incoming: FileList | null) => {
-    if (!incoming || incoming.length === 0) return;
-    const incomingArr = Array.from(incoming);
-    const validPdfs = incomingArr.filter((f) => f.name.toLowerCase().endsWith(".pdf"));
-    setRawFiles((prev) => [...prev, ...validPdfs]);
-
-    const newItems: UploadedFileItem[] = [];
-    incomingArr.forEach((file, idx) => {
-      const isInvoice = file.name.toLowerCase().includes("invoice") || file.name.toLowerCase().includes("receipt");
-      newItems.push({
-        id: `upload-${Date.now()}-${idx}`,
-        name: file.name,
-        size: `${Math.round(file.size / 1024)} KB`,
-        status: isInvoice ? "Abstain" : "Indexed",
-        error: isInvoice ? "Non-resume detected by intake classifier" : undefined,
-      });
-    });
-
-    setFiles((prev) => [...prev, ...newItems]);
-  };
-
-  const handleRemoveFile = (id: string, name: string) => {
-    setFiles((prev) => prev.filter((f) => f.id !== id));
-    setRawFiles((prev) => prev.filter((f) => f.name !== name));
   };
 
   const handleFinish = async () => {
@@ -261,54 +136,36 @@ export const CreateRequisitionScreen: React.FC<CreateRequisitionScreenProps> = (
     );
 
     try {
-      const createdJob = await api.createJob({
-        title: title.trim(),
-        department: department.trim(),
-        raw_text: jdText,
-        weights: weightMap,
-      });
-
-      // If user uploaded real resumes, upload them to the backend ingestion queue
-      let uploadSuccess = false;
-      if (rawFiles.length > 0) {
-        try {
-          await api.uploadResumes(createdJob.id, rawFiles);
-          uploadSuccess = true;
-        } catch (uploadErr) {
-          console.error("Failed to upload resumes to backend:", uploadErr);
+      let jobId = createdJobId;
+      if (!jobId) {
+        const createdJob = await api.createJob({
+          title: title.trim(),
+          department: department.trim() || undefined,
+          raw_text: jdText,
+          weights: weightMap,
+          requirements: {
+            must_have_skills: mustHaves.map((m) => m.name),
+            nice_to_have_skills: niceToHaves,
+            min_years_experience: minExpYears,
+            min_education_rank: minEducation,
+          },
+        });
+        jobId = createdJob.id;
+        setCreatedJobId(jobId);
+        onJobCreated(jobResponseToJobItem(createdJob));
+      }
+      if (files.length > 0) {
+        const { skipped } = await api.uploadResumes(jobId, files);
+        if (skipped.length > 0) {
+          setFiles([]);
+          setSubmitError(`The job is saved. ${describeSkipped(skipped)}`);
+          return;
         }
       }
-
       await refreshJobs();
-      const realJobItem = jobResponseToJobItem(createdJob);
-      if (uploadSuccess) {
-        realJobItem.status = "Ingesting";
-      }
-      onJobCreated(realJobItem);
-      onNavigate(`/jobs/${createdJob.id}/candidates`);
+      onNavigate(`/jobs/${jobId}/candidates`);
     } catch (err: unknown) {
-      console.warn("Backend create job failed or offline, falling back to local:", err);
-      // Fallback for standalone / mock offline preview
-      const fallbackId = `job-${Date.now()}`;
-      const fallbackJob: JobItem = {
-        id: fallbackId,
-        title: title.trim(),
-        department: department.trim(),
-        status: rawFiles.length > 0 ? "Ingesting" : "Draft",
-        created_at: new Date().toISOString().split("T")[0]!,
-        applicants_count: rawFiles.length,
-        top_score: 0,
-        top_tier: "Hold",
-        tier_counts: {
-          fasttrack: 0,
-          interview: 0,
-          hold: 0,
-          reject: 0,
-        },
-        raw_text: jdText,
-      };
-      onJobCreated(fallbackJob);
-      onNavigate(`/jobs/${fallbackId}/candidates`);
+      setSubmitError(err instanceof ApiError ? err.message : "Could not reach the server.");
     } finally {
       setIsSubmitting(false);
     }
@@ -394,32 +251,6 @@ export const CreateRequisitionScreen: React.FC<CreateRequisitionScreenProps> = (
                 required
               />
             </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1">
-                Location
-              </label>
-              <input
-                type="text"
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-primary)] focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1">
-                Min. Years Experience
-              </label>
-              <input
-                type="number"
-                min="0"
-                max="30"
-                value={minExpYears}
-                onChange={(e) => setMinExpYears(parseInt(e.target.value) || 0)}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-primary)] focus:outline-none focus:border-indigo-500"
-              />
-            </div>
           </div>
 
           <div>
@@ -427,19 +258,6 @@ export const CreateRequisitionScreen: React.FC<CreateRequisitionScreenProps> = (
               <label className="block text-xs font-semibold text-[var(--text-primary)]">
                 Job Description
               </label>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleLoadSample}
-                  className="text-[11px] text-indigo-400 hover:text-indigo-300 font-medium inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Sparkles size={12} />
-                  Load Sample JD
-                </button>
-                <span className="text-[10px] font-mono text-[var(--text-secondary)]">
-                  · Plain text or markdown
-                </span>
-              </div>
             </div>
             <textarea
               rows={8}
@@ -481,7 +299,7 @@ export const CreateRequisitionScreen: React.FC<CreateRequisitionScreenProps> = (
                 Confirm skills and scoring
               </h1>
               <p className="text-xs text-[var(--text-secondary)] mt-1">
-                Review the extracted skills and set the weight for each. Weights must sum to exactly 100%.
+                Correct anything we misread. What you confirm here is what candidates are scored against. Write a choice as &quot;AWS or Azure&quot;. Weights must sum to exactly 100%.
               </p>
             </div>
             <button
@@ -583,6 +401,34 @@ export const CreateRequisitionScreen: React.FC<CreateRequisitionScreenProps> = (
             </div>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[var(--border-default)]">
+            <label className="block text-xs font-semibold text-[var(--text-primary)]">
+              Minimum years of experience
+              <input
+                type="number"
+                min="0"
+                max="50"
+                value={minExpYears}
+                onChange={(e) => setMinExpYears(Math.min(50, Math.max(0, Number(e.target.value))))}
+                className="mt-1 w-full px-3 py-2 text-xs rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+              />
+            </label>
+            <label className="block text-xs font-semibold text-[var(--text-primary)]">
+              Minimum education
+              <select
+                value={minEducation}
+                onChange={(e) => setMinEducation(Number(e.target.value))}
+                className="mt-1 w-full px-3 py-2 text-xs rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+              >
+                {["None", "Associate", "Bachelor's", "Master's", "Doctorate"].map((name, rank) => (
+                  <option key={name} value={rank}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
           {/* Nice to Haves */}
           <div className="space-y-3 pt-4 border-t border-[var(--border-default)]">
             <label className="block text-xs font-semibold text-[var(--text-primary)]">
@@ -662,111 +508,11 @@ export const CreateRequisitionScreen: React.FC<CreateRequisitionScreenProps> = (
               Add candidate CVs
             </h1>
             <p className="text-xs text-[var(--text-secondary)] mt-1">
-              Drop in candidate resumes in PDF format (up to 15 MB). Non-resumes are automatically flagged and skipped.
+              Add resumes as PDF or Word files, up to 10 MB each. Exact copies are skipped.
             </p>
           </div>
 
-          {/* Drag & Drop Upload Zone */}
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragging(true);
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setIsDragging(false);
-              handleFileUpload(e.dataTransfer.files);
-            }}
-            onClick={() => fileInputRef.current?.click()}
-            className={`border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition-colors ${
-              isDragging
-                ? "border-indigo-500 bg-indigo-500/10"
-                : "border-[var(--border-default)] hover:border-indigo-500/50 hover:bg-[var(--bg-subtle)]"
-            }`}
-          >
-            <input
-              type="file"
-              ref={fileInputRef}
-              multiple
-              accept=".pdf,.docx,.txt"
-              className="hidden"
-              onChange={(e) => handleFileUpload(e.target.files)}
-            />
-            <Upload size={32} className="mx-auto text-indigo-400 mb-3" />
-            <p className="text-xs font-semibold text-[var(--text-primary)]">
-              Drop candidate CVs here or click to browse
-            </p>
-            <p className="text-[11px] text-[var(--text-secondary)] mt-1">
-              Supports PDF, DOCX up to 15 MB each.
-            </p>
-          </div>
-
-          {/* Uploaded Files List */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs font-semibold text-[var(--text-secondary)]">
-              <span>Candidate Files ({files.length})</span>
-              <span>Classification Status</span>
-            </div>
-
-            {files.length === 0 ? (
-              <div className="p-6 text-center rounded-lg bg-[var(--bg-subtle)] border border-dashed border-[var(--border-default)] text-xs text-[var(--text-secondary)]">
-                No files added yet. Drop PDF resumes above or click browse. You can also finish now to create an empty requisition and add candidate CVs later.
-              </div>
-            ) : (
-              <div className="space-y-1.5 max-h-60 overflow-y-auto">
-                {files.map((f) => (
-                  <div
-                    key={f.id}
-                    className="flex items-center justify-between p-2.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-default)] text-xs"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <FileText size={16} className="text-indigo-400 shrink-0" />
-                      <div className="truncate">
-                        <span className="font-medium text-[var(--text-primary)] block truncate">
-                          {f.name}
-                        </span>
-                        <span className="text-[10px] font-mono text-[var(--text-secondary)]">
-                          {f.size}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {f.status === "Indexed" && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                          <CheckCircle2 size={12} />
-                          Indexed
-                        </span>
-                      )}
-                      {f.status === "Processing" && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                          Processing…
-                        </span>
-                      )}
-                      {f.status === "Abstain" && (
-                        <span
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20"
-                          title={f.error}
-                        >
-                          ⊘ Abstain (Non-resume)
-                        </span>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveFile(f.id, f.name)}
-                        className="p-1 text-[var(--text-secondary)] hover:text-rose-400 transition-colors"
-                        title="Remove file"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <ResumePicker files={files} onChange={setFiles} />
 
           <div className="pt-4 border-t border-[var(--border-default)] flex items-center justify-between">
             <button

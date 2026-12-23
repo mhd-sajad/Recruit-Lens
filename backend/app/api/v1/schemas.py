@@ -1,11 +1,24 @@
 """Pydantic API request and response schemas for REST endpoints."""
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.llm.schemas import CopilotCitation, CopilotQueryRequest, CopilotQueryResponse
+
+Skill = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class RequirementsEdit(BaseModel):
+    """What the recruiter confirmed. When sent, this is scored instead of the reader's guess."""
+
+    must_have_skills: list[Skill] = Field(default_factory=list, max_length=50)
+    nice_to_have_skills: list[Skill] = Field(default_factory=list, max_length=50)
+    min_years_experience: float = Field(default=0, ge=0, le=50)
+    min_education_rank: int = Field(
+        default=0, ge=0, le=4, description="0 none, 1 associate, 2 bachelor, 3 master, 4 doctorate"
+    )
 
 
 class JobCreateRequest(BaseModel):
@@ -15,6 +28,7 @@ class JobCreateRequest(BaseModel):
     department: str = Field(default="Engineering", max_length=100)
     raw_text: str = Field(min_length=20)
     weights: dict[str, float] | None = None
+    requirements: RequirementsEdit | None = None
 
 
 class JobExtractRequirementsRequest(BaseModel):
@@ -29,6 +43,7 @@ class JobExtractRequirementsResponse(BaseModel):
     must_have_skills: list[str] = Field(default_factory=list)
     nice_to_have_skills: list[str] = Field(default_factory=list)
     min_years_experience: float | None = None
+    min_education_rank: int = 0
     min_education_name: str | None = None
     suggested_weights: dict[str, float] = Field(default_factory=dict)
 
@@ -40,6 +55,7 @@ class JobUpdateRequest(BaseModel):
     department: str | None = None
     raw_text: str | None = None
     weights: dict[str, float] | None = None
+    requirements: RequirementsEdit | None = None
     status: str | None = None
 
 
@@ -73,6 +89,7 @@ class ResumeResponse(BaseModel):
     status: str
     storage_backend: str
     signed_url: str | None = None
+    warnings: list[str] = Field(default_factory=list)
     created_at: datetime
 
 
@@ -100,6 +117,7 @@ class EvaluationSummaryResponse(BaseModel):
     missing_must_haves: list[str] = Field(default_factory=list)
     override_reason: str | None = None
     rejection_reason: str | None = None
+    warnings: list[str] = Field(default_factory=list)
 
 
 class EvaluationDetailResponse(BaseModel):

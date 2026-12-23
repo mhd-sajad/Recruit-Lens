@@ -1073,6 +1073,14 @@ older entry above, this log is right.
 - **Known limits:** Backups made earlier still contain a deleted candidate. A name that the reader does not find can still appear lower down in the text. Deleting one candidate clears all saved AI answers, which are then written again when needed.
 - **Alternatives rejected:** Hiding deleted candidates with a flag (the data is still there); redacting only in the browser (the name still leaves the server).
 
+### Checkpoint 3: Job requirements and resume files
+- **What it is:** A new reader for job descriptions, a place to correct what it read, Word resumes, and clear messages about files that are copies, scans or not usable.
+- **Why:** The old reader took "25 years of history" as required experience and "MS Office" as a master's degree, treated preferences as requirements, and did not know Java, Excel, HTML, CSS, Terraform or Jira. Corrections made on screen were thrown away. The upload screen claimed to accept Word files and then ignored them.
+- **How it works:** `app/core/jd_requirements.py` splits the text into required, optional and other parts, and only reads requirements from the right ones. "AWS, Azure or GCP" is one requirement met by any of them. `app/core/degrees.py` finds degrees for both jobs and resumes, so the two agree. What the recruiter confirms is saved with the job and is what gets scored; new text does not replace it. Word files are read with Python's standard library. Files are stored under a code, not under the person's name.
+- **How it helps:** A candidate is no longer marked down for a requirement nobody wrote, and the recruiter has the last word.
+- **Known limits:** Fixed rules can still misread unusual wording, which is why the recruiter confirms the list. Scans are reported, not read. Changing requirements does not re-score earlier candidates until checkpoint 4. Old `.doc` files are refused.
+- **Alternatives rejected:** Asking a language model to read requirements (slower, can invent, and this is a closed list); reading scans with OCR (a large extra install for few files).
+
 ---
 
 ## 5. Five-Minute Interactive Demo Script & Technical Presentation Guide

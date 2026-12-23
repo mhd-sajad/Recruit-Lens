@@ -1,171 +1,242 @@
-"""
-Job Description Requirement Extractor
+"""Reads a job description into requirements with fixed rules.
 
-Extracts structured job requirements:
-- Section segmentation (Requirements vs Preferred vs Responsibilities)
-- Years of experience (min and max)
-- Education requirement (ordinal rank 0-4)
-- Must-have vs Nice-to-have skills via taxonomy matching and cue words
-- Typed JobRequirements output with Batch 3 LLM refinement hook
+The result is a starting point: the recruiter can change it, and what they save is what gets scored.
+A must-have can offer a choice, written as "AWS or Azure"; having any one of them is enough.
 """
 
 import re
-from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.core.degrees import degree_ranks
 from app.core.taxonomy import SkillTaxonomy
 
-MUST_HAVE_HEADERS = [
+MUST_HAVE_HEADERS = (
     "requirements",
+    "required",
     "basic qualifications",
     "minimum qualifications",
-    "required qualifications",
-    "required experience",
-    "required skills",
+    "key qualifications",
+    "job requirements",
     "what you'll need",
     "what you need",
+    "what we're looking for",
+    "what we are looking for",
     "must have",
+    "must-have",
     "who you are",
+    "about you",
+    "skills",
+    "key skills",
+    "technical skills",
     "qualifications",
-]
-
-NICE_TO_HAVE_HEADERS = [
-    "preferred qualifications",
-    "preferred skills",
-    "bonus qualifications",
+    "your profile",
+)
+NICE_TO_HAVE_HEADERS = (
+    "preferred",
+    "bonus",
     "nice to have",
-    "preferred experience",
-    "bonus points",
+    "nice-to-have",
+    "good to have",
+    "good-to-have",
     "what will set you apart",
     "what sets you apart",
-    "desired skills",
+    "desired",
+    "desirable",
     "additional qualifications",
-]
+)
+# These end a requirements list, so what follows is not read as a requirement.
+OTHER_HEADERS = (
+    "about us",
+    "about the",
+    "about our",
+    "who we are",
+    "our company",
+    "company",
+    "responsibilities",
+    "key responsibilities",
+    "what you'll do",
+    "what you will do",
+    "your role",
+    "the role",
+    "role overview",
+    "job description",
+    "duties",
+    "day to day",
+    "benefits",
+    "perks",
+    "what we offer",
+    "we offer",
+    "why join",
+    "compensation",
+    "salary",
+    "how to apply",
+    "equal opportunity",
+    "our tech stack",
+    "location",
+)
 
-MUST_HAVE_CUES = [
-    r"\brequired\b",
-    r"\bmust\s+have\b",
-    r"\bmust\s+possess\b",
-    r"\bessential\b",
-    r"\bminimum\b",
-    r"\bmandatory\b",
-    r"\bneeds?\s+to\s+have\b",
-]
+NICE_CUES = re.compile(
+    r"\bpreferr(?:ed|ably)\b|\ba (?:big |strong |huge )?plus\b|\bplus$|\bbonus\b|\bideally\b"
+    r"|\b(?:nice|good|great)[\s-]to[\s-]have\b|\ban? (?:added )?advantage\b|\bdesir(?:able|ed)\b"
+    r"|\boptional\b|\bbeneficial\b",
+    re.I,
+)
+MUST_CUES = re.compile(
+    r"\brequire[sd]?\b|\bmust\b|\bessential\b|\bminimum\b|\bmandatory\b|\bat least\b|\bneeds? to\b",
+    re.I,
+)
+NOT_NEEDED = re.compile(
+    r"\bno (?:\w+ ){0,3}(?:required|needed|necessary|degree|experience)\b"
+    r"|\bnot (?:be )?(?:required|needed|necessary|mandatory)\b|\bwithout\b",
+    re.I,
+)
 
-NICE_TO_HAVE_CUES = [
-    r"\bpreferred\b",
-    r"\bplus\b",
-    r"\bbonus\b",
-    r"\bnice\s+to\s+have\b",
-    r"\bideally\b",
-    r"\badvantage\b",
-    r"\bdesirable\b",
-    r"\boptional\b",
-    r"\bgreat\s+to\s+have\b",
-]
+NUMBER_WORDS = {
+    w: n
+    for n, w in enumerate(
+        "one two three four five six seven eight nine ten eleven twelve".split(), start=1
+    )
+} | {"fifteen": 15}
+_NUM = r"(\d{1,2}|" + "|".join(NUMBER_WORDS) + ")"
+YEARS = re.compile(
+    rf"\b{_NUM}\s*(?:\(\d+\)\s*)?(?:\+|plus)?\s*(?:(?:-|–|—|to)\s*{_NUM}\s*\+?\s*)?(?:years?|yrs?)\b",
+    re.I,
+)
+EXPERIENCE_WORDS = re.compile(
+    r"\bexperienced?\b|\bexp\b|\bbackground\b|\bhands[\s-]on\b|\bworking (?:with|in|as)\b"
+    r"|\b(?:years?|yrs?)['’]?\s+(?:of|in|as|with|building|developing|leading|managing)\b",
+    re.I,
+)
+# "25 years of history", "18 years old", "founded 10 years ago", "we have 12 years..."
+NOT_EXPERIENCE = re.compile(
+    r"\bhistory\b|\bfounded\b|\bin business\b|\bago\b|\bold\b|\banniversary\b|\btrack record\b"
+    r"|\bcompany\b|\bour\b|\bwe(?:['’]ve| have)\b|\bcontract\b|\bwarranty\b|\bheritage\b"
+    r"|\b(?:past|last|next|over the)\s+\w+\s+(?:years|yrs)\b",
+    re.I,
+)
 
-DEGREE_PATTERNS: list[tuple[re.Pattern[str], int, str]] = [
-    (re.compile(r"\b(ph\.?d|doctorate|doctoral)\b", re.IGNORECASE), 4, "Doctorate"),
-    (re.compile(r"\b(master'?s?|m\.?s|m\.?tech|mca|m\.?eng|mba)\b", re.IGNORECASE), 3, "Master"),
-    (
-        re.compile(
-            r"\b(bachelor'?s?|b\.?s|b\.?tech|b\.?e|bba|undergraduate degree)\b", re.IGNORECASE
-        ),
-        2,
-        "Bachelor",
-    ),
-    (re.compile(r"\b(associate'?s?|a\.?s)\b", re.IGNORECASE), 1, "Associate"),
-]
-
-YEARS_PATTERNS = [
-    re.compile(
-        r"(\d+)\s*(?:-|to)\s*(\d+)\+?\s*(?:years?|yrs?)(?:\s+of)?(?:\s+experience)?",
-        re.IGNORECASE,
-    ),
-    re.compile(r"(\d+)\+?\s*(?:years?|yrs?)(?:\s+of)?(?:\s+experience)?", re.IGNORECASE),
-    re.compile(r"at\s+least\s+(\d+)\s*(?:years?|yrs?)", re.IGNORECASE),
-    re.compile(r"minimum\s+(?:of\s+)?(\d+)\s*(?:years?|yrs?)", re.IGNORECASE),
-]
+EDUCATION_NAMES = {1: "Associate", 2: "Bachelor", 3: "Master", 4: "Doctorate"}
 
 
 class JobRequirements(BaseModel):
-    """Typed structured requirements extracted from a Job Description."""
+    """What a job asks for."""
 
     job_id: str | None = None
     title: str | None = None
-    min_years_experience: float = 0.0
+    min_years_experience: float = Field(default=0.0, ge=0, le=50)
     max_years_experience: float | None = None
-    min_education_rank: int = 0  # 0=None/HS, 1=Associate, 2=Bachelor, 3=Master, 4=Doctorate
+    min_education_rank: int = Field(default=0, ge=0, le=4)
     min_education_name: str | None = None
     must_have_skills: list[str] = Field(default_factory=list)
     nice_to_have_skills: list[str] = Field(default_factory=list)
-    raw_sections: dict[str, str] = Field(default_factory=dict)
-    confidence: float = 1.0
-    llm_refined: bool = False
     skill_weights: dict[str, float] = Field(default_factory=dict)
+    edited_by_recruiter: bool = False
+
+
+def _header_kind(line: str) -> str | None:
+    text = line.strip().lstrip("#*•- ").rstrip(":* ").lower().replace("’", "'")
+    if not text or len(text) > 45 or (len(text.split()) > 5 and not line.rstrip().endswith(":")):
+        return None
+    if line.lstrip()[:1] in "-•*" and not line.rstrip().endswith((":", "*")):
+        return None  # a bullet in a list, not a header
+    for kind, headers in (
+        ("nice_to_have", NICE_TO_HAVE_HEADERS),
+        ("general", OTHER_HEADERS),
+        ("must_have", MUST_HAVE_HEADERS),
+    ):
+        if any(text == h or text.startswith(h + " ") for h in headers):
+            return kind
+    return None
 
 
 def segment_jd_sections(jd_text: str) -> dict[str, str]:
-    """Segment raw job description into canonical functional sections."""
-    lines = [line.strip() for line in jd_text.split("\n")]
-    sections: dict[str, list[str]] = {"general": []}
-    current_sec = "general"
-
-    for line in lines:
-        if not line:
+    """Split a job description into must_have, nice_to_have and general text."""
+    sections: dict[str, list[str]] = {}
+    current = "general"
+    for line in jd_text.split("\n"):
+        if not line.strip():
             continue
-        line_clean = line.strip().rstrip(":").lower()
+        kind = _header_kind(line)
+        if kind:
+            current = kind
+        else:
+            sections.setdefault(current, []).append(line.strip())
+    return {k: "\n".join(v) for k, v in sections.items()}
 
-        # Check section transitions
-        matched_section = None
-        for h in NICE_TO_HAVE_HEADERS:
-            if h in line_clean and len(line_clean) < 40:
-                matched_section = "nice_to_have"
-                break
-        if not matched_section:
-            for h in MUST_HAVE_HEADERS:
-                if h in line_clean and len(line_clean) < 40:
-                    matched_section = "must_have"
-                    break
 
-        if matched_section:
-            current_sec = matched_section
-            if current_sec not in sections:
-                sections[current_sec] = []
-            continue
+def _sentences(text: str) -> list[str]:
+    return [s for s in re.split(r"[\n;]|(?<=[a-z)\d])[.!]\s+(?=[A-Z])", text) if s.strip()]
 
-        sections[current_sec].append(line)
 
-    return {k: "\n".join(v) for k, v in sections.items() if v}
+def _required_parts(text: str) -> list[str]:
+    """Sentences that state a requirement, leaving out the optional and the not-needed."""
+    parts: list[str] = []
+    for sentence in _sentences(text):
+        if NICE_CUES.search(sentence) and MUST_CUES.search(sentence):
+            # "Bachelor's required, Master's preferred": judge each side of the comma alone.
+            pieces = sentence.split(",")
+        else:
+            pieces = [sentence]
+        parts += [p for p in pieces if not NICE_CUES.search(p) and not NOT_NEEDED.search(p)]
+    return parts
 
 
 def extract_years_of_experience(text: str) -> tuple[float, float | None]:
-    """Extract minimum and optional maximum years of experience from text."""
-    min_years = 0.0
-    max_years = None
-
-    for pattern in YEARS_PATTERNS:
-        match = pattern.search(text)
-        if match:
-            groups = match.groups()
-            if len(groups) == 2 and groups[1] is not None:
-                min_years = float(groups[0])
-                max_years = float(groups[1])
-                return min_years, max_years
-            elif len(groups) >= 1 and groups[0] is not None:
-                min_years = float(groups[0])
-                return min_years, None
-
-    return min_years, max_years
+    """The highest minimum asked for, and its upper end if the text gives a range."""
+    best: tuple[float, float | None] = (0.0, None)
+    for part in _required_parts(text):
+        if NOT_EXPERIENCE.search(part):
+            continue
+        for m in YEARS.finditer(part):
+            if not (EXPERIENCE_WORDS.search(part) or MUST_CUES.search(part)):
+                continue
+            low, high = (
+                float(NUMBER_WORDS.get(g.lower(), 0) or g) if g else None for g in m.groups()
+            )
+            if low and low <= 20 and low > best[0]:
+                best = (low, high)
+    return best
 
 
 def extract_education_requirement(text: str) -> tuple[int, str | None]:
-    """Extract minimum required education rank and degree name."""
-    for pattern, rank, deg_name in DEGREE_PATTERNS:
-        if pattern.search(text):
-            return rank, deg_name
-    return 0, None
+    """The lowest degree that satisfies the text: "Bachelor's or Master's" asks for a Bachelor's."""
+    ranks = [min(r) for p in _required_parts(text) if (r := [x for x in degree_ranks(p) if x > 0])]
+    rank = max(ranks, default=0)
+    return rank, EDUCATION_NAMES.get(rank)
+
+
+def _skills_in(line: str, taxonomy: SkillTaxonomy) -> list[str]:
+    """Skills in reading order, with alternatives joined: "AWS, Azure or GCP" is one entry."""
+    found = sorted(
+        (start, end, item["skill"])
+        for item in taxonomy.extract_skills_from_text(line)
+        for start, end in item["spans"]
+    )
+    # Drop a match that sits inside a longer one ("SQL" in "SQL Server").
+    spans: list[tuple[int, int, str]] = []
+    for start, end, skill in found:
+        if spans and start < spans[-1][1]:
+            if end - start > spans[-1][1] - spans[-1][0]:
+                spans[-1] = (start, end, skill)
+            continue
+        spans.append((start, end, skill))
+
+    groups: list[list[str]] = []
+    joins: list[str] = []
+    for i, (start, _, skill) in enumerate(spans):
+        between = line[spans[i - 1][1] : start].strip().lower() if i else None
+        if between in {",", "/", "or", ", or"}:
+            groups[-1].append(skill)
+            joins[-1] += f" {between}"
+        else:
+            groups.append([skill])
+            joins.append("")
+    skills: list[str] = []
+    for group, join in zip(groups, joins, strict=True):
+        names = list(dict.fromkeys(group))
+        skills += [" or ".join(names)] if re.search(r"\bor\b", join) else names
+    return skills
 
 
 def extract_job_requirements(
@@ -174,65 +245,35 @@ def extract_job_requirements(
     title: str | None = None,
     taxonomy: SkillTaxonomy | None = None,
 ) -> JobRequirements:
-    """
-    Parse free-text JD and produce validated, typed JobRequirements.
-    """
-    if taxonomy is None:
-        taxonomy = SkillTaxonomy.get_instance()
-
+    """Read a job description into requirements."""
+    taxonomy = taxonomy or SkillTaxonomy.get_instance()
     sections = segment_jd_sections(jd_text)
+    must: dict[str, None] = {}
+    nice: dict[str, None] = {}
 
-    # 1. Experience years
-    min_yrs, max_yrs = extract_years_of_experience(jd_text)
+    for section, text in sections.items():
+        for sentence in _sentences(text):
+            if NOT_NEEDED.search(sentence):
+                continue
+            skills = dict.fromkeys(_skills_in(sentence, taxonomy))
+            if section == "nice_to_have" or NICE_CUES.search(sentence):
+                nice.update(skills)
+            elif (
+                section == "must_have" or MUST_CUES.search(sentence) or "must_have" not in sections
+            ):
+                must.update(skills)
+            # Otherwise it describes the company or the work, not what the person must have.
 
-    # 2. Education requirement
-    edu_rank, edu_name = extract_education_requirement(jd_text)
-
-    # 3. Skills classification
-    must_haves: set[str] = set()
-    nice_to_haves: set[str] = set()
-
-    for sec_name, sec_text in sections.items():
-        lines = [line.strip() for line in sec_text.split("\n") if line.strip()]
-        for line in lines:
-            line_lower = line.lower()
-            has_nice_cue = any(re.search(cue, line_lower) for cue in NICE_TO_HAVE_CUES)
-            has_must_cue = any(re.search(cue, line_lower) for cue in MUST_HAVE_CUES)
-            is_nice = (sec_name == "nice_to_have") or has_nice_cue
-            is_must = (sec_name == "must_have") or has_must_cue
-
-            extracted = taxonomy.extract_skills_from_text(line)
-            for item in extracted:
-                skill_name = item["skill"]
-                if is_nice and not is_must:
-                    nice_to_haves.add(skill_name)
-                else:
-                    must_haves.add(skill_name)
-
-    # Resolve overlaps: if a skill is explicitly marked must-have anywhere, it remains must-have
-    nice_to_haves = nice_to_haves - must_haves
-
+    asked = "\n".join(t for s, t in sections.items() if s != "nice_to_have")
+    min_years, max_years = extract_years_of_experience(asked)
+    rank, name = extract_education_requirement(asked)
     return JobRequirements(
         job_id=job_id,
         title=title,
-        min_years_experience=min_yrs,
-        max_years_experience=max_yrs,
-        min_education_rank=edu_rank,
-        min_education_name=edu_name,
-        must_have_skills=sorted(must_haves),
-        nice_to_have_skills=sorted(nice_to_haves),
-        raw_sections=sections,
-        confidence=0.9 if must_haves else 0.6,
-        llm_refined=False,
+        min_years_experience=min_years,
+        max_years_experience=max_years,
+        min_education_rank=rank,
+        min_education_name=name,
+        must_have_skills=list(must),
+        nice_to_have_skills=[s for s in nice if s not in must],
     )
-
-
-def refine_requirements_with_llm(reqs: JobRequirements, llm_client: Any = None) -> JobRequirements:
-    """
-    Batch 3 Hook: Refines extracted requirements using LLM critique and disambiguation.
-    Passes through unchanged when no LLM client is configured.
-    """
-    if llm_client is None:
-        return reqs
-    # In Batch 3, prompt LLM to confirm must-haves vs nice-to-haves and return validated JSON
-    return reqs
