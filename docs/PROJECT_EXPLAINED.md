@@ -1099,6 +1099,7 @@ older entry above, this log is right.
 ### Checkpoint 11: Clean-up and documents
 * **What it is**: Unused files and settings are gone, and the documents describe the app as it is.
 * **Changed**: README, specification, security, deployment and design were rewritten, with new screenshots of invented data. Two documents about design choices and open questions were removed, because their subjects were gone or decided. The server no longer sends rate-limit headers, which held fixed made-up numbers.
+* **Checked with Docker**: The five browser tests pass against the containers. A worker killed in the middle of 40 resumes finished them after its restart, none lost or doubled. Backup and restore gave back identical data; the steps are in `docs/BACKUP.md`. A copy of an install from October 2026 was upgraded. That showed that example candidates from the old demo could never be deleted, because their files never existed. Fixed.
 
 ---
 

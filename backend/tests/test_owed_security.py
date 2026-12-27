@@ -218,6 +218,11 @@ async def test_local_storage_backend_lifecycle(tmp_path: Path) -> None:
         storage._resolve_path("../../etc/passwd")
 
     # Delete
+    outside = tmp_path.parent / "outside.pdf"
+    outside.write_bytes(b"x")
+    assert await storage.delete_file(str(outside)) is False
+    assert outside.exists()
+
     deleted = await storage.delete_file(key)
     assert deleted is True
     # Non-existent get

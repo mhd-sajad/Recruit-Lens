@@ -26,7 +26,7 @@ start it with `OLLAMA_HOST=0.0.0.0` and block port 11434 from outside. Or set `L
 **Automatic erasing.** Set `RETENTION_DAYS`. The worker looks every hour.
 
 **A database made before December 2026** still has the old password `postgres`, and the app now uses the one in
-`.env`. Change it once (this step has not been tried on a real old install yet, so make a backup first):
+`.env`. Make a [backup](BACKUP.md), then change it once:
 
 ```bash
 docker compose up -d db

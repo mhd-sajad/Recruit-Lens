@@ -80,7 +80,11 @@ class LocalStorageBackend(StorageBackend):
         return f"/api/v1/resumes/download/{file_path_key}?exp={exp}&sig={sig}"
 
     async def delete_file(self, file_path_key: str) -> bool:
-        dest = self._resolve_path(file_path_key)
+        try:
+            dest = self._resolve_path(file_path_key)
+        except ValueError:
+            # Old demo rows point outside the store. There is no file, and the row must be erasable.
+            return False
         if dest.exists():
             dest.unlink()
             return True
