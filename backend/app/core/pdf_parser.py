@@ -122,7 +122,8 @@ def read_resume(path: Path) -> tuple[str, int, LayoutType]:
             extracted_text, page_count = _extract_with_pypdf(path)
             layout_type = "unknown"
 
-    cleaned_text = ftfy.fix_text(extracted_text.strip())
+    # A symbol the font does not name comes out as "(cid:127)". In a resume that is a bullet.
+    cleaned_text = ftfy.fix_text(re.sub(r"\(cid:\d+\)", "•", extracted_text).strip())
     cleaned_text = cleaned_text.replace("\u200b", "").replace("ï¼", " - ")
     return cleaned_text, page_count, layout_type
 
@@ -403,6 +404,10 @@ def calculate_parse_confidence(text: str, page_count: int, is_resume: bool) -> f
     return max(0.0, min(1.0, round(confidence, 2)))
 
 
+# "Indian Male" under the contact line is not a name.
+PERSONAL_DETAIL = re.compile(r"\b(?:male|female|married|unmarried|nationality|gender)\b", re.I)
+
+
 def extract_and_isolate_pii(text: str) -> tuple[ContactPII, str]:
     """
     Extract personal contact information into an isolated PII object
@@ -426,6 +431,8 @@ def extract_and_isolate_pii(text: str) -> tuple[ContactPII, str]:
             continue
         words = line.split()
         if any(w.lower().strip(".") in COMMON_TITLE_MARKERS for w in words):
+            continue
+        if PERSONAL_DETAIL.search(line):
             continue
         if 2 <= len(words) <= 5 and all(re.match(r"^[^\W\d_][\w.'’-]*$", w) for w in words):
             candidate_name = line

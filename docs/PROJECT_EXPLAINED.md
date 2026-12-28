@@ -1100,6 +1100,7 @@ older entry above, this log is right.
 * **What it is**: Unused files and settings are gone, and the documents describe the app as it is.
 * **Changed**: README, specification, security, deployment and design were rewritten, with new screenshots of invented data. Two documents about design choices and open questions were removed, because their subjects were gone or decided. The server no longer sends rate-limit headers, which held fixed made-up numbers.
 * **Checked with Docker**: The five browser tests pass against the containers. A worker killed in the middle of 40 resumes finished them after its restart, none lost or doubled. Backup and restore gave back identical data; the steps are in `docs/BACKUP.md`. A copy of an install from October 2026 was upgraded. That showed that example candidates from the old demo could never be deleted, because their files never existed. Fixed.
+* **Checked with a real older install (28 December 2026)**: Looking through the upgraded app with real resumes showed what invented data had not, and these are fixed. A file that could not be read kept its old score and was ranked with it, now it says "Needs review" with 0 points. "Indian Male" under the contact line was taken for a name. Bullets showed as "(cid:127)". Keras, LangChain, "containerized" and "Google Cloud" were not recognised. Old email drafts had made-up addresses, which are replaced with the one in the resume. Requirements that an old version read stay as they are until the job is saved once on its edit page.
 
 ---
 

@@ -40,6 +40,19 @@ Open http://localhost:8000. There is no default account and no public sign-up; a
 Settings. To look around with made-up data, run
 `docker compose exec app python /app/scripts/seed_demo_workspace.py --email you@example.com`.
 
+**Day to day**
+
+| To | Run in the project folder |
+| --- | --- |
+| Stop it, and start it again | `docker compose stop` and `docker compose up -d` |
+| Set a new password | `docker compose exec app python /app/scripts/create_user.py --email you@example.com --reset-password` |
+| Get a newer version | make a [backup](docs/BACKUP.md), then `git pull` and `docker compose up -d --build` |
+| See what went wrong | `docker compose logs --tail 50 app worker` |
+
+The app starts by itself with Docker. Coming from a version before December 2026? Follow the
+[database password step](docs/DEPLOY_STEPS.md) once. If the build cannot find `registry-1.docker.io`, run
+`sudo systemctl restart docker` and build again.
+
 ## Start it for development
 
 You need Python 3.13 with [uv](https://docs.astral.sh/uv/) and Node.js 24.
@@ -70,8 +83,9 @@ Copy `.env.example` to `.env`. The ones people ask about:
 | `SMTP_HOST`, `SMTP_FROM` | Your own mail server. Until both are set, emails can be written and copied but not sent. |
 | `RETENTION_DAYS` | Erase candidates this many days after upload. 0 is off. |
 
-For AI text on your computer, install [Ollama](https://ollama.com) and run `ollama pull llama3.2:3b`. Without
-it the app works the same, with template text that is labelled as such.
+For AI text on your computer, install [Ollama](https://ollama.com) and run `ollama pull llama3.2:3b`. With
+Docker on Linux, Ollama must also listen for the containers: see [Deployment](docs/DEPLOY_STEPS.md). Without it
+the app works the same, with template text that is labelled as such.
 
 ## How it is built
 

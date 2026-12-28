@@ -23,7 +23,7 @@ from app.llm.provider import get_provider
 from app.llm.writer import Source, Statement, answer_question, dump, write_questions, write_summary
 
 # Raise this when the scoring rule changes, so that saved results are worked out again.
-RULE_VERSION = 1
+RULE_VERSION = 2
 
 _embedder: ONNXEmbedder | None = None
 
@@ -103,7 +103,7 @@ async def screen_resume(db: AsyncSession, resume: Resume, job: Job) -> tuple[Eva
     """Read the resume if needed, check it and save the result. Keeps stage, notes and decisions."""
     saved = resume.parse_result_json or {}
     text, pages = resume.raw_text, saved.get("page_count")
-    if not text or not pages:
+    if not text or not pages or "(cid:" in text:  # text read before bullets were cleaned
         text, pages = await _read_text(resume)
     parsed = await run_in_threadpool(parse_text, text, pages, resume.id)
 

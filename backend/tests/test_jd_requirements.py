@@ -142,3 +142,10 @@ def test_ordinary_words_and_application_text_are_not_skills() -> None:
         "RESTful APIs",
         "Microsoft Excel",
     }
+
+
+def test_frameworks_joined_by_or_are_one_choice() -> None:
+    found = extract_job_requirements(
+        "Requirements:\n- Frameworks such as PyTorch, TensorFlow, Keras, or Scikit-learn"
+    )
+    assert found.must_have_skills == ["PyTorch or TensorFlow or Keras or Scikit-learn"]

@@ -79,6 +79,17 @@ async def process_batch_ingestion(task_id: str) -> None:
                 resume = await db.get(Resume, resume_id)
                 if resume:
                     resume.status = "error"
+                old = await db.scalar(select(Evaluation).where(Evaluation.resume_id == resume_id))
+                if old:  # made with other rules, so its score must not be ranked with the rest
+                    old.total_score, old.tier = 0.0, "Needs review"
+                    unread = Screening(
+                        score=0,
+                        label="Needs review",
+                        reason="The file could not be read, so nothing was checked",
+                        requirements=[],
+                    )
+                    old.breakdown_json = unread.model_dump(mode="json")
+                    use_templates(old, unread)
                 task = await db.get(BackgroundTask, task_id)
             if task:
                 task.progress = position

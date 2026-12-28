@@ -209,7 +209,8 @@ GENDER = {
 }  # fmt: skip
 SWAP = {**GENDER, **{v: k for k, v in GENDER.items()}}
 COLLEGE = re.compile(
-    r"\b(?:University of [A-Z][a-z]+(?: [A-Z][a-z]+)?|(?:[A-Z][a-z]+ ){1,3}(?:University|College))\b"
+    r"\b(?:University of [A-Z][a-z]+(?: [A-Z][a-z]+)?"
+    r"|(?:[A-Z][a-z]+ ){1,3}(?:University|College))\b"
 )
 
 

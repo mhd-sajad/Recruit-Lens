@@ -265,6 +265,24 @@ async def test_batch_saves_once_and_a_changed_job_updates_the_score_only(clean_d
     async with AsyncSessionLocal() as db:
         failed = await db.get(Resume, broken)
         assert failed and failed.status == "error"
+        # A score saved by an older version, of a file that can no longer be read
+        db.add(
+            Evaluation(
+                user_id=user_id,
+                job_id=job_id,
+                resume_id=broken,
+                stage="shortlisted",
+                total_score=93.4,
+                tier="Strong",
+                confidence=1,
+                breakdown_json={},
+                evidence_hash="old",
+            )
+        )
+        await db.commit()
+    await _run(user_id, job_id)
+    unread = await _evaluation(broken)
+    assert (unread.total_score, unread.tier, unread.stage) == (0, "Needs review", "shortlisted")
 
 
 async def test_what_if_questions_and_ai_text_through_the_api(
@@ -342,3 +360,8 @@ def test_who_someone_is_does_not_change_the_result(old: str, new: str) -> None:
     before, after = check(RESUME, job), check(RESUME.replace(old, new), job)
     assert status_of(after) == status_of(before)
     assert after.score == before.score
+
+
+def test_personal_details_are_not_a_name() -> None:
+    text = "Asha V M Supervisor\nasha@example.com\nIndian Male\nProfile\nReliable worker."
+    assert parse_text(text, 1, "r").pii.name is None
