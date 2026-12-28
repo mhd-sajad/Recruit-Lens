@@ -316,7 +316,8 @@ async def test_what_if_questions_and_ai_text_through_the_api(
         start, end = places[c["id"]]
         assert detail["raw_text"][start:end] == c["text"]
     ask["question"] = "Cardiology certificates?"
-    assert (await post("copilot/query", ask)).json()["found"] is False
+    answer = (await post("copilot/query", ask)).json()  # AI is off: closest passages, no claim
+    assert answer["statements"] == [] and answer["citations"] and answer["source"] == "template"
     assert (await post("copilot/query", {**ask, "evaluation_id": "other"})).status_code == 404
 
     # With AI off the text stays a template. With an outside model the daily limit counts.

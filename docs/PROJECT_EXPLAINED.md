@@ -144,7 +144,7 @@ The work of December 2026 followed checkpoints 0 to 11. Each one is described in
 - **Why:** Multi-column PDFs scramble text reading order in standard parsers; ATS systems frequently fail on non-resume uploads or leak PII into scoring text.
 - **How it works:** Uses `pdfplumber` character geometry to cluster columns with fallback to `pypdf`. Applies a deterministic rule-based gate scoring 8 resume markers vs negative document markers (invoices, papers, contracts). Isolates candidate contact details into a distinct `ContactPII` container and produces scrubbed `scoring_text`.
 - **Parser Accuracy & Gate Audit Results:**
-  - **Reviewer Hand-Labelled Baseline (Old Parser):** Generated [`data/parser_audit_40.csv`](file:///home/sajad/PROJECTS/RECRUIT-LENS/data/parser_audit_40.csv) containing 291 extracted experience rows. Reviewer hand-labelled all 291 rows: 90 clean job titles (O), 77 noisy (C), 36 wrong (W), and 88 non-job fragments (F). Of 203 real employment entries, **44.3% were clean** and **82.3% were recoverable**. (The previously cited 87.3% was an automated heuristic assessment that counted only explicit flags, not ground-truth accuracy).
+  - **Reviewer Hand-Labelled Baseline (Old Parser):** Generated `data/parser_audit_40.csv` containing 291 extracted experience rows. Reviewer hand-labelled all 291 rows: 90 clean job titles (O), 77 noisy (C), 36 wrong (W), and 88 non-job fragments (F). Of 203 real employment entries, **44.3% were clean** and **82.3% were recoverable**. (The previously cited 87.3% was an automated heuristic assessment that counted only explicit flags, not ground-truth accuracy).
   - **Fixed Parser Performance (Time-Boxed Section G Fixes):** Installed `ftfy` (v6.3.1) to repair mojibake encoding, added bullet/action-verb filtering, salary/supervisor metadata exclusion, multi-line title/date merging, and Spanish/form-template penalties. Re-extracted on all 40 audit resumes (`data/parser_audit_40_fixed.csv`): **201 total entries**, **0 fragments (0.0% vs target <5%)**, **0 wrong/missing (0.0% vs target <8%)**, **201 recoverable (100.0% vs target >90%)**, and **40/40 first-entry accuracy (100.0%)**. Fresh holdout generated in `data/parser_holdout_30.csv` (153 entries across 30 unseen resumes).
   - **Gate Precision Audit (20 fresh non-resumes & 100 real resumes):** Evaluated against 5 real job descriptions from `jds_sample_2000.csv`, 5 cover letters, 4 meeting minutes, 3 product brochures, and 3 certificates. Achieved **100.0% gate precision** (20/20 non-resumes correctly rejected) and **100.0% gate recall** (100/100 real resumes accepted).
 - **Alternatives considered:** OCR-based layout analysis (rejected: excessive memory footprint exceeding the 400 MB RAM budget); unseparated PII in scoring text (rejected: violates privacy rules and biases scoring).
@@ -462,7 +462,7 @@ The work of December 2026 followed checkpoints 0 to 11. Each one is described in
     7. Malformed JSON -> self-correction repair loop resolves.
 - **How it helps here:** Produces auditable JSON metrics proving safety and grounding before release tagging.
 - **Alternatives considered:** Manual inspection of 5 sample outputs (rejected: insufficient coverage to detect rare hallucination patterns or edge cases).
-- **Empirical Evaluation Results ([docs/eval_llm_agents_report.json](docs/eval_llm_agents_report.json)):**
+- **Empirical Evaluation Results (`docs/eval_llm_agents_report.json`):**
   - **Model Evaluated:** Groq Free Tier `qwen/qwen3.8-27b`
   - **40 Real Resume Faithfulness Benchmark:**
     - Total Candidates Evaluated: **40**
@@ -1101,6 +1101,12 @@ older entry above, this log is right.
 * **Changed**: README, specification, security, deployment and design were rewritten, with new screenshots of invented data. Two documents about design choices and open questions were removed, because their subjects were gone or decided. The server no longer sends rate-limit headers, which held fixed made-up numbers.
 * **Checked with Docker**: The five browser tests pass against the containers. A worker killed in the middle of 40 resumes finished them after its restart, none lost or doubled. Backup and restore gave back identical data; the steps are in `docs/BACKUP.md`. A copy of an install from October 2026 was upgraded. That showed that example candidates from the old demo could never be deleted, because their files never existed. Fixed.
 * **Checked with a real older install (28 December 2026)**: Looking through the upgraded app with real resumes showed what invented data had not, and these are fixed. A file that could not be read kept its old score and was ranked with it, now it says "Needs review" with 0 points. "Indian Male" under the contact line was taken for a name. Bullets showed as "(cid:127)". Keras, LangChain, "containerized" and "Google Cloud" were not recognised. Old email drafts had made-up addresses, which are replaced with the one in the resume. Requirements that an old version read stay as they are until the job is saved once on its edit page.
+
+### Full test before the release (28 December 2026)
+* **What was tested**: On a separate Docker copy, a script used every function of the server the right way and the wrong way (about 90 checks: other people's data, wrong files, skipped stages, four clicks on Send, blind review, erasing). The five browser tests opened every page. The local AI model wrote summaries and answered questions.
+* **Found and fixed**: Asking "How did this person speed up the database?" answered that the resume says nothing, although it says "Cut PostgreSQL query times by 40%". The search needed a shared word or a close meaning before the AI saw anything. Now the closest passages always go to the AI, and only the AI may conclude that there is no answer. Without AI the closest passages are shown. Answers also no longer repeat a sentence.
+* **Known limits**: Without a graphics card, a summary with questions takes about 100 seconds and an answer 5 to 25. The small model's interview questions often fail the checks, and then the built-in questions stay.
+* **Not tested**: A real mail provider, Groq, and a free host.
 
 ---
 

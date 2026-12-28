@@ -37,8 +37,8 @@ class ResumeSearch:
             self._bm25 = bm25s.BM25()
             self._bm25.index(bm25s.tokenize(texts, show_progress=False), show_progress=False)
 
-    def search(self, query: str, top_k: int = 5) -> list[Hit]:
-        """Best passages first. Empty when nothing in the resume is about the query."""
+    def search(self, query: str, top_k: int = 5, closest: bool = False) -> list[Hit]:
+        """Best passages first. Empty when none is clearly about the query, unless `closest` is set."""
         if not self.passages or not query.strip():
             return []
         similarity = self._vectors @ self._embedder.embed_query(query)
@@ -57,7 +57,9 @@ class ResumeSearch:
             Hit(self.passages[i], float(similarity[i]), float(keyword[i]))
             for i in np.argsort(-fused, kind="stable")
         ]
-        return [h for h in ranked if h.similarity >= MIN_SIMILARITY or h.keyword_score > 0][:top_k]
+        if not closest:
+            ranked = [h for h in ranked if h.similarity >= MIN_SIMILARITY or h.keyword_score > 0]
+        return ranked[:top_k]
 
     def closest_line(self, query: str) -> tuple[int, int, float] | None:
         """The line closest in meaning: its start, end and similarity."""

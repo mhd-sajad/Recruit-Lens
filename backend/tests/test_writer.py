@@ -106,6 +106,7 @@ async def test_summary_keeps_supported_statements_only() -> None:
         {
             "statements": [
                 {"text": "Built payment services in Python for 40 banks.", "citations": [cited]},
+                {"text": "Built payment services in Python for 40 banks.", "citations": [cited]},
                 {"text": "Moved the PostgreSQL database to new servers.", "citations": [cited]},
                 {"text": "Won an award in 2023.", "citations": [cited]},
             ]
@@ -164,12 +165,16 @@ async def test_personal_details_and_hidden_orders_never_reach_a_model() -> None:
 
 
 async def test_question_the_resume_does_not_answer() -> None:
-    model = FakeModel({"answer_found": True, "statements": []})
+    model = FakeModel({"answer_found": False, "statements": []})
+    question = "astronaut licence"
+    assert search().search(question) == []
+    answer = await answer_question(model, person(), question, search(), PII, EMBEDDER)
+    assert answer == ([], [], "llm")
+    # Without a model nobody has judged it, so the closest passages are shown instead of "nothing".
     statements, passages, source = await answer_question(
-        model, person(), "astronaut licence", search(), PII, EMBEDDER
+        None, person(), question, search(), PII, EMBEDDER
     )
-    assert (statements, passages, source) == ([], [], "template")
-    assert model.prompts == []
+    assert (statements, source) == ([], "template") and passages
 
 
 async def test_daily_allowance_counts_outside_models_and_starts_again() -> None:

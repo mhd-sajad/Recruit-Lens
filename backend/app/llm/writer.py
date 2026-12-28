@@ -312,16 +312,17 @@ def _keep(
     embedder: BaseEmbedder,
     known: Iterable[str] = (),
 ) -> list[Statement]:
-    kept = []
+    kept: dict[str, Statement] = {}  # by text, because small models repeat themselves
     for s in statements:
         if problem := problem_with(s, texts, embedder, known):
             logger.info("Dropped a statement: %s", problem)
         else:
-            kept.append(s.model_copy(update={"text": _tidy(s.text)}))
-    return kept
+            kept.setdefault(_tidy(s.text), s.model_copy(update={"text": _tidy(s.text)}))
+    return list(kept.values())
 
 
 def _tidy(text: str) -> str:
+    text = text.replace("[INSTITUTION REDACTED]", "(college hidden from the AI)")
     return re.sub(r"\[Candidate\]", "the candidate", text).strip()
 
 
@@ -419,7 +420,10 @@ async def answer_question(
     No passages means the resume says nothing about it. Without a usable model answer the
     statements are empty and the passages themselves are the answer.
     """
-    passages = [h.passage for h in search.search(question, top_k=4)]
+    about = search.search(question, top_k=4)
+    # "How did they speed up the database?" shares no word with "cut query times", so a weak match
+    # is not proof that the resume is silent. Only the model may conclude that.
+    passages = [h.passage for h in about or search.search(question, top_k=4, closest=True)]
     if not passages:
         return [], [], "template"
     if provider is not None:
@@ -436,6 +440,8 @@ async def answer_question(
         kept = _keep(draft.statements if draft and draft.answer_found else [], texts, embedder)
         if kept:
             return kept, passages, "llm"
+        if draft and not draft.answer_found and not about:
+            return [], [], "llm"
     return [], passages, "template"
 
 
